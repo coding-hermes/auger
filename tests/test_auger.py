@@ -6408,6 +6408,29 @@ def test_delta_status_counts_the_rows(decided):
 """
 
 
+def _child_blocked_by_line(report: str) -> str | None:
+    """The child report's `AUGER_BLOCKED_BY:` sentinel line, or None when it ran free.
+
+    The child gets a COPY of this suite's conftest.py, so its session start runs the
+    same QA-AUGER-14 substrate preflight: with a family-wide holder present it prints
+    the sentinel and converts every live arm to a skip BEFORE any verb runs. The
+    classification keys on the NAMED sentinel — never on the run summary ("4 skipped"
+    et al.), which a genuinely red child could also produce.
+    """
+    for line in report.splitlines():
+        stripped = line.strip()
+        if conftest.AUGER_BLOCKED_BY_PREFIX in stripped:
+            return stripped
+    return None
+
+
+#: The child's `-q` final summary line for a run whose arms did NOT run: pytest
+#: prints it as the line's LEAD (`4 skipped in 0.01s`, or `1 failed, 3 skipped
+#: in ...` mid-outage). Anchored to the line start so prose containing the word
+#: "skipped" can never masquerade as the summary.
+_CHILD_ARMS_SKIPPED_RE = re.compile(r"^\s*\d+ skipped\b", re.MULTILINE)
+
+
 def test_a_broken_verb_fails_exactly_one_named_test(tmp_path, live_service):
     """The acceptance criterion, proved by RUNNING a suite with one verb deliberately broken.
 
@@ -6416,6 +6439,21 @@ def test_a_broken_verb_fails_exactly_one_named_test(tmp_path, live_service):
     names the toggle: a zero means the suite never observed the broken write, and a cascade is
     the signature of one failing test corrupting the next (shared state, order dependence).
     Both fail this test.
+
+    AUG-210: when the child cannot run its live arms AT ALL, the exact-one-failure
+    property is UNOBSERVABLE, not violated — and ambient fleet contention does exactly
+    that on a green tree (verdict .gitreins/history/2026-11-25/e0f06ebc at graded
+    commit 4638a30: tier1 FAIL; the same tree graded PASS at 02:50Z without the
+    sentinel). Two measured unobservable shapes, both classified as a NAMED skip:
+    (1) the child's copied-conftest substrate preflight finds a family-wide holder at
+    session start and prints an `AUGER_BLOCKED_BY: ...` sentinel (QA-AUGER-14) — the
+    skip carries that blocked-by line; (2) the substrate goes down mid-run, so the
+    arms skip loudly at the `live_service` fixture (require_live) without any
+    sentinel — measured 2026-11-29 on this host, gate pytest arm: `ssss / 4 skipped
+    in 0.01s` while every live fixture read `Connection refused`. A child that RAN
+    its four arms and got any other shape (zero failures, a cascade, a collection
+    error) still fails this test in exactly the old way (the assertions below are
+    unchanged).
     """
     child = tmp_path / "childtests"
     child.mkdir()
@@ -6464,6 +6502,28 @@ def test_a_broken_verb_fails_exactly_one_named_test(tmp_path, live_service):
     report = proc.stdout + proc.stderr
     print("\n" + report)  # auditable under -s, and on failure
 
+    blocked = _child_blocked_by_line(report)
+    if blocked is not None:
+        pytest.skip(
+            "the child substrate preflight blocked its live arms before any verb ran "
+            f"({blocked}); the exact-one-failure property needs a free substrate"
+        )
+    if _CHILD_ARMS_SKIPPED_RE.search(report):
+        summary = next(
+            (
+                line.strip()
+                for line in reversed(report.splitlines())
+                if _CHILD_ARMS_SKIPPED_RE.match(line)
+            ),
+            "child summary unavailable",
+        )
+        pytest.skip(
+            "the child's live arms skipped at the substrate fixture without a "
+            "blocked-by sentinel (child summary: "
+            f"{summary}) — ambient substrate state, the exact-one-failure "
+            "property needs a free, reachable substrate"
+        )
+
     assert "1 failed, 3 passed" in report, (
         f"expected exactly one failure, got:\n{report}"
     )
@@ -6474,6 +6534,141 @@ def test_a_broken_verb_fails_exactly_one_named_test(tmp_path, live_service):
     assert "test_alpha_toggle_flips_the_stored_flag" in failed[0], failed
     assert "nothing changed" in report, report  # the failure names the broken behaviour
     assert "3 passed" in report, report
+
+
+# ============================================== AUG-210: the contended child is a named skip
+# Measured 2026-11-25 (verdict .gitreins/history/2026-11-25/e0f06ebc, graded commit
+# 4638a30): ambient fleet contention made the child's copied-conftest substrate
+# preflight print `AUGER_BLOCKED_BY: ...` at session start; its four live arms
+# converted to skips ("4 skipped") and the parent's exact-shape assertion failed on a
+# GREEN tree — the same commit had graded tier1 PASS at 02:50Z with no sentinel in the
+# child. Measured again 2026-11-29 on this host with the SECOND shape: the substrate
+# died mid-gate and the arms skipped at the live_service fixture with NO sentinel
+# (`ssss / 4 skipped in 0.01s` amid Connection-refused errors). These tests pin the
+# classification for BOTH unobservable shapes: a blocked child is a NAMED skip
+# carrying the child's own words (the blocked-by line, or the arms-skipped summary);
+# a free child still grades the old exact shape (and a clean report must never be
+# classified as blocked).
+
+
+def test_a_full_fleet_holder_blocks_the_child_into_a_named_skip(tmp_path, capsys):
+    """End to end: an injected full-fleet sync holder makes the real child a named skip.
+
+    The decoy process's /proc cmdline matches conftest.FULL_FLEET_SYNC_MARKER — the
+    SAME injected-process-list seam QA-AUGER-14's substrate_preflight already
+    unit-tests — but here the sentinel is seen by the REAL child session (its copied
+    conftest), not by a stub. The child must convert its four live arms to skips, and
+    the parent must classify that as a named skip carrying the blocked-by line, never
+    the exact-shape AssertionError.
+    """
+    decoy = subprocess.Popen(
+        [
+            "/bin/bash",
+            "-c",
+            "exec -a 'node bin/duckbrain.ts s3 sync all push' sleep 120",
+        ]
+    )
+    try:
+        # Premise: the preflight's own process scan sees the decoy, so the child's
+        # session start cannot miss it.
+        holders = conftest._full_fleet_sync_holders()
+        assert any(pid == decoy.pid for pid, _ in holders), holders
+        with pytest.raises(pytest.skip.Exception) as skipped:
+            test_a_broken_verb_fails_exactly_one_named_test(tmp_path, None)
+    finally:
+        decoy.kill()
+        decoy.wait()
+    message = str(skipped.value)
+    assert conftest.AUGER_BLOCKED_BY_PREFIX in message, message
+    assert "full-fleet sync push pid" in message, message
+    # The child's own report (printed by the parent) proves the arms really converted
+    # to skips under the decoy — the contended path ran for real, end to end.
+    child_report = capsys.readouterr().out
+    assert "4 skipped" in child_report, child_report
+    assert "1 failed, 3 passed" not in child_report, child_report
+
+
+@pytest.mark.parametrize(
+    ("blocked_report", "expect_in_message", "blocked_by_present"),
+    [
+        pytest.param(
+            "AUGER_BLOCKED_BY: full-fleet sync push pid 31337 "
+            "(probe returned 409 Push in flight); live arms will be skipped\n"
+            "4 skipped in 0.02s\n",
+            "(probe returned 409 Push in flight)",
+            True,
+            id="409-push-probe",
+        ),
+        pytest.param(
+            "AUGER_BLOCKED_BY: foreign AUGER_TEST_LOCK holder pid 909; "
+            "live arms will be skipped\n4 skipped in 0.02s\n",
+            "foreign AUGER_TEST_LOCK holder pid 909",
+            True,
+            id="foreign-lock-holder",
+        ),
+        pytest.param(
+            # The SECOND measured ambient shape (2026-11-29 gate pytest arm, this
+            # host): the substrate died mid-run, so the arms skipped at the
+            # live_service fixture — NO sentinel in the child's report at all.
+            "ssss                                                                     [100%]\n"
+            "4 skipped in 0.01s\n",
+            "4 skipped in 0.01s",
+            False,
+            id="substrate-skips-without-sentinel",
+        ),
+    ],
+)
+def test_a_blocked_child_report_is_a_named_skip_for_every_sentinel_form(
+    tmp_path, monkeypatch, blocked_report, expect_in_message, blocked_by_present
+):
+    """Every measured unobservable-child shape classifies as a named skip — hermetic.
+
+    subprocess.run is stubbed so the parent's real body runs to its classification
+    with a child report carrying each ambient shape: the QA-AUGER-14 sentinel forms
+    (blocked-by line present) and the sentinel-less substrate-outage skip. The
+    outcome must be a named skip carrying the child's own words, never the
+    exact-shape fail.
+    """
+
+    def fake_run(cmd, **kwargs):
+        return subprocess.CompletedProcess(
+            cmd, returncode=0, stdout=blocked_report, stderr=""
+        )
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    with pytest.raises(pytest.skip.Exception) as skipped:
+        test_a_broken_verb_fails_exactly_one_named_test(tmp_path, None)
+    message = str(skipped.value)
+    if blocked_by_present:
+        assert conftest.AUGER_BLOCKED_BY_PREFIX in message, message
+    else:
+        assert conftest.AUGER_BLOCKED_BY_PREFIX not in message, message
+    assert expect_in_message in message, message
+
+
+def test_a_free_child_report_still_grades_the_exact_shape(tmp_path, monkeypatch):
+    """Negative control for the AUG-210 branch: a clean child report must NOT skip.
+
+    The report is the shape a real free-substrate child produces ("1 failed,
+    3 passed" + the single FAILED line naming the broken toggle); the parent must
+    grade it with the unchanged exact assertions and return — proving the new skip
+    branch cannot swallow a genuine run.
+    """
+    clean_report = (
+        ".                                                                    [100%]\n"
+        "1 failed, 3 passed in 1.23s\n"
+        "FAILED test_broken_abcd1234.py::test_alpha_toggle_flips_the_stored_flag"
+        " - AssertionError: assert 'toggled:' in 'nothing changed'\n"
+    )
+
+    def fake_run(cmd, **kwargs):
+        return subprocess.CompletedProcess(
+            cmd, returncode=1, stdout=clean_report, stderr=""
+        )
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    # No skip: returns normally with every exact assertion satisfied.
+    test_a_broken_verb_fails_exactly_one_named_test(tmp_path, None)
 
 
 # ================================================================= url encoding (AUG-061)
