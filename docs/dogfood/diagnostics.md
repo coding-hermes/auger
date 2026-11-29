@@ -458,3 +458,32 @@ recall 0.22s cold / 0.43s warm (runs 6-7's 6.5-22s warm are gone on this
 substrate build), check 0.20s, export 0.245s, init <1s, start 0.155s.
 Fresh install: 81s substrate build (pnpm 12.8.1) + ~10s token/auth/boot.
 
+
+
+## The corpus → retrieval pipeline (2026-11-29, run 20)
+
+Using it taught three things that are not obvious from the code or the docs.
+
+1. **Registration is append-only by design, so idempotence must come from a read-back.**
+   `scripts/recall_battery.py register` writes one memory row per active block under
+   `/auger/AUG176-<project>/<BLOCK-ID>`; DuckBrain has no memory-row upsert or DELETE, so
+   the AUG-181 guard reads the prefix back first and skips keys already stored. What a
+   caller sees: first run `rows_written=102` (6.69 s, ~66 ms/row), immediate second run
+   `rows_written=0, skipped_existing=102` (0.15 s). The census derives its numbers from
+   paged read-backs (`limit`/`offset`/`hasMore`) and prints the command that produced
+   them — a registration log is never the evidence. After the fix, a key registered
+   twice is one row; keys registered before the fix stay duplicated (substrate-owned).
+2. **The embedding backend is the pipeline's dependency, and its failure mode is quiet.**
+   Boot the substrate without a healthy embedding provider and it still `http`-serves;
+   `/health` reports `degraded`, semantic search downgrades to the lexical tier (labeled
+   by the surfaces since AUG-092), and semantic hit-rate comparisons stop meaning
+   anything. At run time the shared OpenRouter embedding key was over its daily cap
+   (`embed HTTP 403 … Key limit exceeded`); pointing `DUCKBRAIN_EMBEDDING_*` at a local
+   OpenAI-compatible embedder (1024-d) restores `healthy:true` with no auger change.
+3. **Three surfaces, one ranking.** CLI `recall`, `serve`'s embeddings route and `api
+   /recall` returned the identical five keys in the identical order with identical
+   scores (only the JSON field names differ: `results` vs `hits`). When they disagree,
+   suspect the substrate or the query embed, not the renderers. The `api` surface adds a
+   namespace guard (`_namespace()` requires at least one `project` row) — that guard is
+   why an existing-but-unstarted namespace answers 404, and why the message must not
+   claim the namespace is unknown (AUG-216).
