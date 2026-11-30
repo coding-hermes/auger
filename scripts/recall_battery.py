@@ -42,6 +42,10 @@ import auger  # noqa: E402  (repo-root import, after the sys.path seam)
 
 NAMESPACE = "auger"
 PROJECT_KEY_PREFIX = "AUG176"
+#: AUG-177: hermes-canopy registers under its own AUG177 key prefix, so a re-run of the
+#: AUG-176 registration and the AUG-177 one never collide and each census walk reads
+#: exactly its own rows.
+KEY_PREFIXES = {"hermes-canopy": "AUG177"}
 CORPORA_ROOT = REPO_ROOT / "corpora"
 TOP_K = 5
 #: Rows per page of a `GET /api/memories` read-back. The substrate honours `limit` up to
@@ -51,7 +55,12 @@ READ_BACK_PAGE = 500
 #: Rows requested per query. The namespace stores every block at least twice (see
 #: `_distinct_keys`), so the window must be wider than TOP_K for "top-5 BLOCKS" to be
 #: measurable; the report records how many distinct blocks the window actually held.
-CANDIDATE_ROWS = 25
+#: AUG-177: 25 -> 100. Measured on the live substrate (searchDebug): the semantic
+#: candidate pool is `min(limit*10, 1000)` MOST-RECENT namespace rows, so limit=25
+#: ranked against a 250-row window while the canopy corpus holds 1693 blocks — most
+#: targets sat outside the pool entirely (rank=null). limit=100 widens the pool to
+#: its 1000-row cap; the residual window is named in the AUG-177 report.
+CANDIDATE_ROWS = 100
 #: One memory row's text budget; larger blocks split into -Pnn PART rows at line
 #: boundaries (the substrate's embed path 500s on very large payloads).
 ROW_CHAR_BUDGET = 24000
@@ -192,11 +201,77 @@ QUERIES: dict[str, list[tuple[str, str]]] = {
         ),
         ("which release blockers remain", "CHD-VERDICT-RESIDUAL-RELEASE-BLOCKERS-S002"),
     ],
+    "hermes-canopy": [
+        # Query style mirrors the AUG-176 batteries: realistic worker questions whose
+        # key nouns are drawn from the target section's own words (the substrate's
+        # hybrid ranking rewards literal token overlap with the corpus vocabulary).
+        (
+            "PostgreSQL DDL UUIDv7 generation function for tree nodes",
+            "HC-SPEC-DM-01-TREE-NODE-EDG-3-POSTGRESQL-DDL-S003",
+        ),
+        (
+            "nodes table DDL columns indexes content_format node_type",
+            "HC-SPEC-DM-01-TREE-NODE-EDG-3-3-NODES-TABLE-S006",
+        ),
+        (
+            "sequence number triggers for nodes and edges set_node_sequence",
+            "HC-SPEC-DM-01-TREE-NODE-EDG-3-6-SEQUENCE-NUMBER-TRIGGERS-S009",
+        ),
+        (
+            "Yjs document structure createTreeYDoc nodes edges rootOrder",
+            "HC-SPEC-DM-01-TREE-NODE-EDG-6-1-YJS-DOCUMENT-STRUCTURE-S021",
+        ),
+        (
+            "MLS groups group members key packages",
+            "HC-SPEC-FTR-03-MLS-ENCRYPTI-6-1-MLS-GROUPS-S016",
+        ),
+        (
+            "SSE reconnection behavior Last-Event-ID replay window retry",
+            "HC-SPEC-API-01-SSE-EVENT-ST-6-RECONNECTION-BEHAVIOR-S011",
+        ),
+        (
+            "POST /trees/{tree_id}/merge create merge node",
+            "HC-SPEC-API-04-MERGE-NAVIGA-3-POST-TREES-TREE-ID-MERGE-CRE-S003",
+        ),
+        (
+            "complete error catalog CONTENT_TOO_LARGE EMPTY_CONTENT NODE_NOT_FOUND",
+            "HC-SPEC-API-07-ERROR-CATALO-3-COMPLETE-ERROR-CATALOG-S006",
+        ),
+        (
+            "approval state machine pending approved denied",
+            "HC-SPEC-DM-03-APPROVAL-AUDI-5-2-APPROVAL-STATE-MACHINE-S014",
+        ),
+        (
+            "delta computation algorithm node content hashes",
+            "HC-SPEC-DM-02-TREE-SNAPSHOT-7-DELTA-COMPUTATION-ALGORITHM-S020",
+        ),
+        (
+            "plugin permission gate API method permission map",
+            "HC-SPEC-PL-01-JS-PLUGIN-SYS-7-4-PERMISSION-GATE-S026",
+        ),
+        (
+            "topic detection algorithm detection signals",
+            "HC-SPEC-TM-02-AUTO-TOPIC-DE-4-DETECTION-ALGORITHM-S007",
+        ),
+        (
+            "context compiler context manifest assembly",
+            "HC-ARCHITECTURE-7-5-CONTEXT-COMPILER-S033",
+        ),
+        (
+            "offline reconnect sync flow",
+            "HC-ARCHITECTURE-6-2-OFFLINE-RECONNECT-SYNC-S026",
+        ),
+    ],
 }
 
 
+def key_prefix(project: str) -> str:
+    """The AUG-176/AUG-177 registration prefix this project's memory keys ride."""
+    return KEY_PREFIXES.get(project, PROJECT_KEY_PREFIX)
+
+
 def project_key(project: str) -> str:
-    return f"/auger/{PROJECT_KEY_PREFIX}-{project}/"
+    return f"/auger/{key_prefix(project)}-{project}/"
 
 
 def read_back_command(
@@ -427,6 +502,7 @@ def resolve_targets(project: str, queries: list[tuple[str, str | None]]) -> list
 def run_battery(project: str, queries: list[dict]) -> dict:
     hits = 0
     rows = []
+    project_prefix = key_prefix(project)
     for entry in queries:
         found = []
         for attempt in range(3):
@@ -438,7 +514,7 @@ def run_battery(project: str, queries: list[dict]) -> dict:
                     NAMESPACE,
                     entry["query"],
                     CANDIDATE_ROWS,
-                    project_id=f"{PROJECT_KEY_PREFIX}-{project}",
+                    project_id=f"{project_prefix}-{project}",
                     timeout=180,
                 )
                 break
