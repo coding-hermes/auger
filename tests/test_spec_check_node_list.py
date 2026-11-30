@@ -186,7 +186,9 @@ def test_a_corpus_that_validated_before_still_validates() -> None:
     code, out, err = run_spec("validate", str(SHIPPED_SPECS))
     assert code == 0, err
     assert err == ""
-    assert out == "spec: 3 document(s), 12 block(s), 7 reference(s) ok\n", out
+    # AUG-201: the authored approval corpus joined specs/ (4th document), so the
+    # counted verdict moved 3/12/7 -> 4/23/22; the pin tracks the shipped corpus.
+    assert out == "spec: 4 document(s), 23 block(s), 22 reference(s) ok\n", out
     pre_block_ids = ids_by_kind(SHIPPED_SPECS)
     # `spec check` still answers valid, and every non-acceptance block of the corpus is
     # still listed — the pre-change node set is intact, acceptance joined it.
@@ -195,7 +197,13 @@ def test_a_corpus_that_validated_before_still_validates() -> None:
     payload = _payload_or_refuse(out)
     assert payload["status"] == "valid"
     assert set(payload["nodes"]) >= set(pre_block_ids)
-    assert set(payload["nodes"]) - set(pre_block_ids) <= {"SPEC-VERBS-SELECTION-AC1"}
+    # AUG-152 added the selection acceptance block; AUG-201 added the authored
+    # approval-corpus nodes (BIND/DISPATCH/AC1..AC5/V1..V3). Anything else is drift.
+    aug152_and_201_nodes = {"SPEC-VERBS-SELECTION-AC1"} | {
+        f"SPEC-APPROVAL-{suffix}"
+        for suffix in ("BIND", "DISPATCH", "AC1", "AC2", "AC3", "AC4", "AC5", "V1", "V2", "V3")
+    }
+    assert set(payload["nodes"]) - set(pre_block_ids) <= aug152_and_201_nodes
 
 
 def test_verification_verifies_acceptance_refuses_as_before(
