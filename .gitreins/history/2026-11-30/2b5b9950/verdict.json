@@ -1,0 +1,432 @@
+{
+  "task_id": "AUG-201",
+  "task_title": "Coverage: the approval leg binds an approved task packet to a canonical board row and the judge packet accepts it",
+  "task_criteria": [
+    "PROOF: scripts/bind_row_approval.py exists and runs the full flow \u2014 .venv/bin/python scripts/bind_row_approval.py --spec-root specs --task AUG-201-APPROVAL --plan AUG-201-PLAN --board .coding-hermes/board --ledger specs/.auger --canonical-row AUG-201 --approver auger-foreman-fastbuild-t3 exits 0 with status=bound, appending the plan decision to specs/.auger/plan-approvals.jsonl and recording packet id, digest, trace and ledger path on the canonical row via boardctl (never a hand-serialized JSONL edit). FAILIF: exit nonzero, a hand-serialized row write, or a missing ledger record.",
+    "PROOF: after the bind, auger.py spec judge-packet specs --plan AUG-201-PLAN --row AUG-201-APPROVAL --board .coding-hermes/board exits 0 with the packet path on stdout against the real board. FAILIF: exit nonzero or no packet path.",
+    "PROOF: tamper evidence \u2014 on a copied spec root with one block mutated, the same judge-packet invocation refuses with a typed refusal (stale-plan-digest) naming the plan id and the approved vs current digests, and states a new ledger decision is required; the unmutated root still exits 0. FAILIF: the tampered root emits a packet, or the refusal is untyped.",
+    "PROOF: the board write is style-preserving \u2014 the tasks.jsonl physical diff for the touched row is one removed plus one added line (no full-file re-serialization) and boardctl validate reports 0 errors. FAILIF: a multi-line rewrite or validate errors.",
+    "PROOF: tests green \u2014 .venv/bin/python -m pytest tests/test_row_approval_binding.py -q passes (4 passed), and tests/gate.sh carries the file in its pytest arm. FAILIF: any FAILED line or the gate arm missing."
+  ],
+  "passed": true,
+  "worktree": "/home/kara/auger",
+  "branch": "main",
+  "commit": "4d94c8114d0631c4fcbc3f34e21e44b3541a175e",
+  "pass_class": "judged",
+  "tier2_skipped": false,
+  "working_tree_content_fingerprint": "267228ba7ef478813aa9b7ff7afc4bef152d23204fc3b1dbfeb7bb42ce08425e",
+  "working_tree_dirty_path_count": 6,
+  "items": [
+    {
+      "criterion": "PROOF: scripts/bind_row_approval.py exists and runs the full flow \u2014 .venv/bin/python scripts/bind_row_approval.py --spec-root specs --task AUG-201-APPROVAL --plan AUG-201-PLAN --board .coding-hermes/board --ledger specs/.auger --canonical-row AUG-201 --approver auger-foreman-fastbuild-t3 exits 0 with status=bound, appending the plan decision to specs/.auger/plan-approvals.jsonl and recording packet id, digest, trace and ledger path on the canonical row via boardctl (never a hand-serialized JSONL edit). FAILIF: exit nonzero, a hand-serialized row write, or a missing ledger record.",
+      "status": "PASS",
+      "detail": "Ran the exact command live: EXIT=0, stdout summary JSON has status=bound, judge_exit=0, ledger_line=3; specs/.auger/plan-approvals.jsonl grew 2\u21923 lines with a new record {plan: AUG-201-PLAN, decision: approved, approver: auger-foreman-fastbuild-t3, digest 5a153f7f\u2026}. boardctl show AUG-201 foreman_note contains packet=AUG-201-APPROVAL, digest ef94f29b\u2026, ch:trace marker, ledger path and judge-packet path (5/5 grep checks True). The script writes rows only via boardctl subprocess (_boardctl in scripts/bind_row_approval.py:118-130, update call at ~line 221, task-export create at ~248); grep of the script shows no hand JSONL serialization \u2014 it only READS tasks.jsonl for the diff assertion."
+    },
+    {
+      "criterion": "PROOF: after the bind, auger.py spec judge-packet specs --plan AUG-201-PLAN --row AUG-201-APPROVAL --board .coding-hermes/board exits 0 with the packet path on stdout against the real board. FAILIF: exit nonzero or no packet path.",
+      "status": "PASS",
+      "detail": "Ran the exact command live: EXIT=0, stdout JSON ends with \"path\": \"specs/.auger/judge-packets/AUG-201-PLAN-AUG-201-APPROVAL.json\" and carries the full packet (5 acceptance blocks, task AUG-201-APPROVAL, 3 test_refs into tests/test_row_approval_binding.py)."
+    },
+    {
+      "criterion": "PROOF: tamper evidence \u2014 on a copied spec root with one block mutated, the same judge-packet invocation refuses with a typed refusal (stale-plan-digest) naming the plan id and the approved vs current digests, and states a new ledger decision is required; the unmutated root still exits 0. FAILIF: the tampered root emits a packet, or the refusal is untyped.",
+      "status": "PASS",
+      "detail": "Copied specs/ to /tmp/aug201-tamper and mutated one block (task prose, sed verified 1 occurrence of TAMPERED-PROSE). Same invocation with --ledger /tmp/aug201-tamper/.auger: TAMPER_EXIT=2, stdout 0 bytes (no packet emitted), stderr: 'spec error (stale-plan-digest): AUG-201-PLAN: approved plan 5a153f7f\u2026ca14 does not match the current plan 9ca1cf26\u20263342f \u2014 the plan changed after approval, so re-approve the new digest' (typed code, plan id, both digests, required remedy). Unmutated root exits 0 (criterion 2 run). In-code source of the refusal: auger.py:10633-10639; the AC3 test additionally proves a fresh ledger decision alone still refuses (board-row-not-approved-packet)."
+    },
+    {
+      "criterion": "PROOF: the board write is style-preserving \u2014 the tasks.jsonl physical diff for the touched row is one removed plus one added line (no full-file re-serialization) and boardctl validate reports 0 errors. FAILIF: a multi-line rewrite or validate errors.",
+      "status": "PASS",
+      "detail": "git show fa22bb5 -- .coding-hermes/board/tasks.jsonl (the commit that landed the bind): grep -c '^-{' = 1 (the AUG-201 row, one removed) and grep -c '^+{' = 2 (the same AUG-201 row re-added in place + the new AUG-201-APPROVAL bind row appended; 330\u2192331 lines) \u2014 no full-file re-serialization; commit message names packet digest ef94f29b and judge-packet exit 0 on the real board. boardctl -C .coding-hermes/board validate \u2192 'RESULT: OK (450 warning(s))', VALIDATE_EXIT=0; all warnings are legacy pre-existing rows (line 1 NEVER-DONE, evidence_run_id drift, legacy event ids), errors 0."
+    },
+    {
+      "criterion": "PROOF: tests green \u2014 .venv/bin/python -m pytest tests/test_row_approval_binding.py -q passes (4 passed), and tests/gate.sh carries the file in its pytest arm. FAILIF: any FAILED line or the gate arm missing.",
+      "status": "PASS",
+      "detail": "Ran `.venv/bin/python -m pytest tests/test_row_approval_binding.py -q` fresh: exit_code 0, output '.... [100%] 4 passed in 4.90s'. tests/gate.sh:273 pytest arm includes tests/test_row_approval_binding.py in the file list (search confirmed count=1), and the prior-stage full gate run ended GATE PASS."
+    },
+    {
+      "criterion": "Idempotent re-run: invoking the bind script a second time on the same inputs does not duplicate the note, rewrite other rows, or break the judge handoff",
+      "status": "PASS",
+      "detail": "Re-ran the identical bind command live: EXIT=0, status=bound, note_applied=False, note_already_present=True (note appended once per digest), export_status=unchanged, board_diff 330\u2192330 lines with zero changed/added/removed ids, and judge-packet still exited 0 with the packet path. The append-only ledger decision per run matches the documented ledger contract (auger.py:10565-10570: 'append-only, the LATEST record for a plan is the decision').",
+      "derived": true
+    }
+  ],
+  "merge_recommendation": "no_concerns_found",
+  "stages": {
+    "tier1": {
+      "id": "tier1",
+      "passed": true,
+      "any_failed": false,
+      "summary": "  \u2713 lint: scanners: nice=nice -n 10\n  \u2713 secrets: secrets: scanners=gitleaks+builtin cross-check\n  \u2713 tests: scanners: nice=nice -n 10",
+      "steps": [
+        {
+          "id": "lint",
+          "type": "script",
+          "passed": true,
+          "output": "scanners: nice=nice -n 10\n",
+          "error": "",
+          "data": {
+            "exit_code": 0
+          }
+        },
+        {
+          "id": "secrets",
+          "type": "script",
+          "passed": true,
+          "output": "secrets: scanners=gitleaks+builtin cross-check\nsecrets: gitleaks bound=timeout 600s (0=off)\nscanners: nice=nice -n 10\nsecrets: gitleaks scope=repo-root /home/kara/auger\nsecrets: gitleaks parallelism=GOMAXPROCS=4\n5:16PM INF scanned ~9402195 bytes (9.40 MB) in 4.47s\n5:16PM INF no leaks found\nsecrets: gitleaks: clean\nsecrets: builtin cross-check: Scanned 1269 files \u2014 clean (excluded harness state: .gitreins/**)\nsecrets: builtin cross-check status: clean\n",
+          "error": "",
+          "data": {
+            "exit_code": 0,
+            "secrets_scanners": [
+              "gitleaks",
+              "builtin"
+            ]
+          }
+        },
+        {
+          "id": "tests",
+          "type": "script",
+          "passed": true,
+          "output": "scanners: nice=nice -n 10\ngate pytest interpreter: /home/kara/auger/.venv/bin/python\n== gate mode: FULL gate ==\n== syntax ==\n== lint ==\nAll checks passed!\n== pytest ==\n........................................................................ [  7%]\n........................................................................ [ 15%]\n........................................................................ [ 22%]\n........................................................................ [ 30%]\n...................................................s.................... [ 37%]\n...................................s.................................... [ 45%]\n........................................................................ [ 52%]\n........................................................................ [ 60%]\n........................................................................ [ 68%]\n........................................................................ [ 75%]\n........................................................................ [ 83%]\n........................................................................ [ 90%]\n.....................ss................................................. [ 98%]\n................                                                         [100%]\n=========================== short test summary info ============================\nSKIPPED [1] tests/test_auger.py:9435: the 44-domain grid is not on this host: domain grid /mnt/ssd/tmp/pytest-of-kara/pytest-8959/test_answer_confirmation_names0 is not the canonical 44 domains (4.01-4.44): 0 file(s); missing ['4.01', '4.02', '4.03', '4.04', '4.05', '4.06', '4.07', '4.08', '4.09', '4.10', '4.11', '4.12', '4.13', '4.14', '4.15', '4.16', '4.17', '4.18', '4.19', '4.20', '4.21', '4.22', '4.23', '4.24', '4.25', '4.26', '4.27', '4.28', '4.29', '4.30', '4.31', '4.32', '4.33', '4.34', '4.35', '4.36', '4.37', '4.38', '4.39', '4.40', '4.41', '4.42', '4.43', '4.44']; unexpected none; duplicated none\nSKIPPED [1] tests/test_upgrade_path.py:228: end-to-end leg builds 3 venvs (~30s); set AUGER_UPGRADE_VERIFY_LIVE=1 to run scripts/upgrade-verify.sh for real\n\n\u2026 [3370 chars omitted \u2014 58 line(s)] \u2026\nspec: 522 document(s), 7314 block(s), 0 reference(s) ok\n== prd proofs (AUG-137) ==\nprd proofs: 8 total \u00b7 3 required \u00b7 5 deferred \u2192 PASS\n   P1  deferred not-run   not-run (deferred to AUG-119): auger.py carries no board surface (grep -c boardctl auger.py -> 0): resolving a\n   P2  required pass      corpus=16786B bundle=14712B latency=123.6ms  2 generated view(s) verified byte-identical to the generator's output for specs/; one block edit propagated to\n   P3  deferred not-run   not-run (deferred to AUG-153): the checker half is reachable (`auger spec check --diff-file` reports `trace-mi\n   P4  deferred not-run   not-run (deferred to AUG-119): writing and reading back a canonical boardctl row is boardctl's surface, not au\n   P5  required pass      corpus=1084B bundle=435B latency=1796.9ms  one query returned migration=tests/fixtures/xml/verification/migrations/001_add_marker.sql, fixture=tests/fixt\n   P6  deferred not-run   not-run (deferred to AUG-124): what counts as judge evidence \u2014 excluding the worker summary, refusing a PASS w\n   P7  required pass      corpus=16786B bundle=2944B latency=258.5ms  4/23 blocks selected by `applies-to auger.spec.select`; bundle is 17.5% of the corpus (2944 of 16786 bytes), f\n   P8  deferred not-run   not-run (deferred to AUG-153): the flag and the process-liveness assertion live in the GitReins hook, which no\nprd-proofs: /home/kara/auger/docs/prd/evidence/AUG-137-prd-proofs.json agrees with this run\n== docs check ==\nLIVE ARMS: ran 2; skipped 0\nGATE PASS\n",
+          "error": "",
+          "data": {
+            "exit_code": 0
+          }
+        }
+      ],
+      "coverage": "secrets+lint+tests"
+    },
+    "tier2": {
+      "id": "tier2",
+      "passed": true,
+      "any_failed": false,
+      "summary": "COMPLETE\n  \u2713 PROOF: scripts/bind_row_approval.py exists and runs the full flow \u2014 .venv/bin/python scripts/bind_row_approval.py --spec-root specs --task AUG-201-APPROVAL --plan AUG-201-PLAN --board .coding-hermes/board --ledger specs/.auger --canonical-row AUG-201 --approver auger-foreman-fastbuild-t3 exits 0 with status=bound, appending the plan decision to specs/.auger/plan-approvals.jsonl and recording packet id, digest, trace and ledger path on the canonical row via boardctl (never a hand-serialized JSONL edit). FAILIF: exit nonzero, a hand-serialized row write, or a missing ledger record.: Ran the exact command live: EXIT=0, stdout summary JSON has status=bound, judge_exit=0, ledger_line=3; specs/.auger/plan-approvals.jsonl grew 2\u21923 lines with a new record {plan: AUG-201-PLAN, decision: approved, approver: auger-foreman-fastbuild-t3, digest 5a153f7f\u2026}. boardctl show AUG-201 foreman_note contains packet=AUG-201-APPROVAL, digest ef94f29b\u2026, ch:trace marker, ledger path and judge-packet path (5/5 grep checks True). The script writes rows only via boardctl subprocess (_boardctl in scripts/bind_row_approval.py:118-130, update call at ~line 221, task-export create at ~248); grep of the script shows no hand JSONL serialization \u2014 it only READS tasks.jsonl for the diff assertion.\n  \u2713 PROOF: after the bind, auger.py spec judge-packet specs --plan AUG-201-PLAN --row AUG-201-APPROVAL --board .coding-hermes/board exits 0 with the packet path on stdout against the real board. FAILIF: exit nonzero or no packet path.: Ran the exact command live: EXIT=0, stdout JSON ends with \"path\": \"specs/.auger/judge-packets/AUG-201-PLAN-AUG-201-APPROVAL.json\" and carries the full packet (5 acceptance blocks, task AUG-201-APPROVAL, 3 test_refs into tests/test_row_approval_binding.py).\n  \u2713 PROOF: tamper evidence \u2014 on a copied spec root with one block mutated, the same judge-packet invocation refuses with a typed refusal (stale-plan-digest) naming the plan id and the approved vs current digests, and states a new ledger decision is required; the unmutated root still exits 0. FAILIF: the tampered root emits a packet, or the refusal is untyped.: Copied specs/ to /tmp/aug201-tamper and mutated one block (task prose, sed verified 1 occurrence of TAMPERED-PROSE). Same invocation with --ledger /tmp/aug201-tamper/.auger: TAMPER_EXIT=2, stdout 0 bytes (no packet emitted), stderr: 'spec error (stale-plan-digest): AUG-201-PLAN: approved plan 5a153f7f\u2026ca14 does not match the current plan 9ca1cf26\u20263342f \u2014 the plan changed after approval, so re-approve the new digest' (typed code, plan id, both digests, required remedy). Unmutated root exits 0 (criterion 2 run). In-code source of the refusal: auger.py:10633-10639; the AC3 test additionally proves a fresh ledger decision alone still refuses (board-row-not-approved-packet).\n  \u2713 PROOF: the board write is style-preserving \u2014 the tasks.jsonl physical diff for the touched row is one removed plus one added line (no full-file re-serialization) and boardctl validate reports 0 errors. FAILIF: a multi-line rewrite or validate errors.: git show fa22bb5 -- .coding-hermes/board/tasks.jsonl (the commit that landed the bind): grep -c '^-{' = 1 (the AUG-201 row, one removed) and grep -c '^+{' = 2 (the same AUG-201 row re-added in place + the new AUG-201-APPROVAL bind row appended; 330\u2192331 lines) \u2014 no full-file re-serialization; commit message names packet digest ef94f29b and judge-packet exit 0 on the real board. boardctl -C .coding-hermes/board validate \u2192 'RESULT: OK (450 warning(s))', VALIDATE_EXIT=0; all warnings are legacy pre-existing rows (line 1 NEVER-DONE, evidence_run_id drift, legacy event ids), errors 0.\n  \u2713 PROOF: tests green \u2014 .venv/bin/python -m pytest tests/test_row_approval_binding.py -q passes (4 passed), and tests/gate.sh carries the file in its pytest arm. FAILIF: any FAILED line or the gate arm missing.: Ran `.venv/bin/python -m pytest tests/test_row_approval_binding.py -q` fresh: exit_code 0, output '.... [100%] 4 passed in 4.90s'. tests/gate.sh:273 pytest arm includes tests/test_row_approval_binding.py in the file list (search confirmed count=1), and the prior-stage full gate run ended GATE PASS.\n  \u2713 Idempotent re-run: invoking the bind script a second time on the same inputs does not duplicate the note, rewrite other rows, or break the judge handoff: Re-ran the identical bind command live: EXIT=0, status=bound, note_applied=False, note_already_present=True (note appended once per digest), export_status=unchanged, board_diff 330\u2192330 lines with zero changed/added/removed ids, and judge-packet still exited 0 with the packet path. The append-only ledger decision per run matches the documented ledger contract (auger.py:10565-10570: 'append-only, the LATEST record for a plan is the decision').\nAll five criteria verified with live command runs \u2014 the bind script exits 0 with status=bound writing only through boardctl, judge-packet exits 0 with the packet path against the real board, the tampered root gets a typed stale-plan-digest refusal while the clean root succeeds, the bind commit shows a one-removed/one-added physical diff with boardctl validate OK, the 4 tests pass and the gate arm carries the file \u2014 plus a derived idempotency re-run check passing. [uncovered failure paths: failure mode 0 (A spec block is edited after approval and an operator re-approves the new digest into the ledger while the canonical row still carries the old approved bytes \u2014 the handoff refuses until the row is re-exported, which could look like a broken pipeline rather than the designed tamper stop): detected_by cites tests/test_row_approval_binding.py::test_tampered_corpus_refuses_judge_packet_and_cannot_be_silently_refreshed but no tool result in this run shows it ran \u2014 uncovered failure path]",
+      "steps": [
+        {
+          "id": "tier2",
+          "type": "ai_eval",
+          "passed": true,
+          "output": "COMPLETE\n  \u2713 PROOF: scripts/bind_row_approval.py exists and runs the full flow \u2014 .venv/bin/python scripts/bind_row_approval.py --spec-root specs --task AUG-201-APPROVAL --plan AUG-201-PLAN --board .coding-hermes/board --ledger specs/.auger --canonical-row AUG-201 --approver auger-foreman-fastbuild-t3 exits 0 with status=bound, appending the plan decision to specs/.auger/plan-approvals.jsonl and recording packet id, digest, trace and ledger path on the canonical row via boardctl (never a hand-serialized JSONL edit). FAILIF: exit nonzero, a hand-serialized row write, or a missing ledger record.: Ran the exact command live: EXIT=0, stdout summary JSON has status=bound, judge_exit=0, ledger_line=3; specs/.auger/plan-approvals.jsonl grew 2\u21923 lines with a new record {plan: AUG-201-PLAN, decision: approved, approver: auger-foreman-fastbuild-t3, digest 5a153f7f\u2026}. boardctl show AUG-201 foreman_note contains packet=AUG-201-APPROVAL, digest ef94f29b\u2026, ch:trace marker, ledger path and judge-packet path (5/5 grep checks True). The script writes rows only via boardctl subprocess (_boardctl in scripts/bind_row_approval.py:118-130, update call at ~line 221, task-export create at ~248); grep of the script shows no hand JSONL serialization \u2014 it only READS tasks.jsonl for the diff assertion.\n  \u2713 PROOF: after the bind, auger.py spec judge-packet specs --plan AUG-201-PLAN --row AUG-201-APPROVAL --board .coding-hermes/board exits 0 with the packet path on stdout against the real board. FAILIF: exit nonzero or no packet path.: Ran the exact command live: EXIT=0, stdout JSON ends with \"path\": \"specs/.auger/judge-packets/AUG-201-PLAN-AUG-201-APPROVAL.json\" and carries the full packet (5 acceptance blocks, task AUG-201-APPROVAL, 3 test_refs into tests/test_row_approval_binding.py).\n\n\u2026 [3001 chars omitted \u2014 4 line(s)] \u2026\nAll five criteria verified with live command runs \u2014 the bind script exits 0 with status=bound writing only through boardctl, judge-packet exits 0 with the packet path against the real board, the tampered root gets a typed stale-plan-digest refusal while the clean root succeeds, the bind commit shows a one-removed/one-added physical diff with boardctl validate OK, the 4 tests pass and the gate arm carries the file \u2014 plus a derived idempotency re-run check passing. [uncovered failure paths: failure mode 0 (A spec block is edited after approval and an operator re-approves the new digest into the ledger while the canonical row still carries the old approved bytes \u2014 the handoff refuses until the row is re-exported, which could look like a broken pipeline rather than the designed tamper stop): detected_by cites tests/test_row_approval_binding.py::test_tampered_corpus_refuses_judge_packet_and_cannot_be_silently_refreshed but no tool result in this run shows it ran \u2014 uncovered failure path]",
+          "error": "",
+          "data": {
+            "verdict": "COMPLETE",
+            "items": [
+              {
+                "criterion": "PROOF: scripts/bind_row_approval.py exists and runs the full flow \u2014 .venv/bin/python scripts/bind_row_approval.py --spec-root specs --task AUG-201-APPROVAL --plan AUG-201-PLAN --board .coding-hermes/board --ledger specs/.auger --canonical-row AUG-201 --approver auger-foreman-fastbuild-t3 exits 0 with status=bound, appending the plan decision to specs/.auger/plan-approvals.jsonl and recording packet id, digest, trace and ledger path on the canonical row via boardctl (never a hand-serialized JSONL edit). FAILIF: exit nonzero, a hand-serialized row write, or a missing ledger record.",
+                "status": "PASS",
+                "detail": "Ran the exact command live: EXIT=0, stdout summary JSON has status=bound, judge_exit=0, ledger_line=3; specs/.auger/plan-approvals.jsonl grew 2\u21923 lines with a new record {plan: AUG-201-PLAN, decision: approved, approver: auger-foreman-fastbuild-t3, digest 5a153f7f\u2026}. boardctl show AUG-201 foreman_note contains packet=AUG-201-APPROVAL, digest ef94f29b\u2026, ch:trace marker, ledger path and judge-packet path (5/5 grep checks True). The script writes rows only via boardctl subprocess (_boardctl in scripts/bind_row_approval.py:118-130, update call at ~line 221, task-export create at ~248); grep of the script shows no hand JSONL serialization \u2014 it only READS tasks.jsonl for the diff assertion."
+              },
+              {
+                "criterion": "PROOF: after the bind, auger.py spec judge-packet specs --plan AUG-201-PLAN --row AUG-201-APPROVAL --board .coding-hermes/board exits 0 with the packet path on stdout against the real board. FAILIF: exit nonzero or no packet path.",
+                "status": "PASS",
+                "detail": "Ran the exact command live: EXIT=0, stdout JSON ends with \"path\": \"specs/.auger/judge-packets/AUG-201-PLAN-AUG-201-APPROVAL.json\" and carries the full packet (5 acceptance blocks, task AUG-201-APPROVAL, 3 test_refs into tests/test_row_approval_binding.py)."
+              },
+              {
+                "criterion": "PROOF: tamper evidence \u2014 on a copied spec root with one block mutated, the same judge-packet invocation refuses with a typed refusal (stale-plan-digest) naming the plan id and the approved vs current digests, and states a new ledger decision is required; the unmutated root still exits 0. FAILIF: the tampered root emits a packet, or the refusal is untyped.",
+                "status": "PASS",
+                "detail": "Copied specs/ to /tmp/aug201-tamper and mutated one block (task prose, sed verified 1 occurrence of TAMPERED-PROSE). Same invocation with --ledger /tmp/aug201-tamper/.auger: TAMPER_EXIT=2, stdout 0 bytes (no packet emitted), stderr: 'spec error (stale-plan-digest): AUG-201-PLAN: approved plan 5a153f7f\u2026ca14 does not match the current plan 9ca1cf26\u20263342f \u2014 the plan changed after approval, so re-approve the new digest' (typed code, plan id, both digests, required remedy). Unmutated root exits 0 (criterion 2 run). In-code source of the refusal: auger.py:10633-10639; the AC3 test additionally proves a fresh ledger decision alone still refuses (board-row-not-approved-packet)."
+              },
+              {
+                "criterion": "PROOF: the board write is style-preserving \u2014 the tasks.jsonl physical diff for the touched row is one removed plus one added line (no full-file re-serialization) and boardctl validate reports 0 errors. FAILIF: a multi-line rewrite or validate errors.",
+                "status": "PASS",
+                "detail": "git show fa22bb5 -- .coding-hermes/board/tasks.jsonl (the commit that landed the bind): grep -c '^-{' = 1 (the AUG-201 row, one removed) and grep -c '^+{' = 2 (the same AUG-201 row re-added in place + the new AUG-201-APPROVAL bind row appended; 330\u2192331 lines) \u2014 no full-file re-serialization; commit message names packet digest ef94f29b and judge-packet exit 0 on the real board. boardctl -C .coding-hermes/board validate \u2192 'RESULT: OK (450 warning(s))', VALIDATE_EXIT=0; all warnings are legacy pre-existing rows (line 1 NEVER-DONE, evidence_run_id drift, legacy event ids), errors 0."
+              },
+              {
+                "criterion": "PROOF: tests green \u2014 .venv/bin/python -m pytest tests/test_row_approval_binding.py -q passes (4 passed), and tests/gate.sh carries the file in its pytest arm. FAILIF: any FAILED line or the gate arm missing.",
+                "status": "PASS",
+                "detail": "Ran `.venv/bin/python -m pytest tests/test_row_approval_binding.py -q` fresh: exit_code 0, output '.... [100%] 4 passed in 4.90s'. tests/gate.sh:273 pytest arm includes tests/test_row_approval_binding.py in the file list (search confirmed count=1), and the prior-stage full gate run ended GATE PASS."
+              },
+              {
+                "criterion": "Idempotent re-run: invoking the bind script a second time on the same inputs does not duplicate the note, rewrite other rows, or break the judge handoff",
+                "status": "PASS",
+                "detail": "Re-ran the identical bind command live: EXIT=0, status=bound, note_applied=False, note_already_present=True (note appended once per digest), export_status=unchanged, board_diff 330\u2192330 lines with zero changed/added/removed ids, and judge-packet still exited 0 with the packet path. The append-only ledger decision per run matches the documented ledger contract (auger.py:10565-10570: 'append-only, the LATEST record for a plan is the decision').",
+                "derived": true
+              }
+            ],
+            "summary": "All five criteria verified with live command runs \u2014 the bind script exits 0 with status=bound writing only through boardctl, judge-packet exits 0 with the packet path against the real board, the tampered root gets a typed stale-plan-digest refusal while the clean root succeeds, the bind commit shows a one-removed/one-added physical diff with boardctl validate OK, the 4 tests pass and the gate arm carries the file \u2014 plus a derived idempotency re-run check passing. [uncovered failure paths: failure mode 0 (A spec block is edited after approval and an operator re-approves the new digest into the ledger while the canonical row still carries the old approved bytes \u2014 the handoff refuses until the row is re-exported, which could look like a broken pipeline rather than the designed tamper stop): detected_by cites tests/test_row_approval_binding.py::test_tampered_corpus_refuses_judge_packet_and_cannot_be_silently_refreshed but no tool result in this run shows it ran \u2014 uncovered failure path]",
+            "provenance": {
+              "model": "glm-5.3-flash",
+              "base_url_source": "GITREINS_LLM_BASE_URL",
+              "api_key_source": "GITREINS_LLM_API_KEY"
+            },
+            "context_stats": {
+              "diff_source": "working-tree",
+              "diff_bytes": 0,
+              "prompt_bytes": 7499
+            }
+          }
+        }
+      ],
+      "model": "glm-5.3-flash",
+      "base_url_source": "GITREINS_LLM_BASE_URL",
+      "api_key_source": "GITREINS_LLM_API_KEY",
+      "context_stats": {
+        "diff_source": "working-tree",
+        "diff_bytes": 0,
+        "prompt_bytes": 7499
+      },
+      "tool_calls": [
+        {
+          "tool": "get_task_item",
+          "command": "get_task_item {\"id\": \"AUG-201\"}",
+          "exit_code": 0,
+          "output_sha": "e7a38affc045fe168b749e0a16faa3c40be6deb95cefd335b0a20fb3fc671074"
+        },
+        {
+          "tool": "sandbox_write",
+          "command": "sandbox_write {\"content\": \"AUG-201 review started. 5 given criteria + derived TBD.\\nFiles to check: scripts/bind_row_approval.py, auger.py (spec judge-packet), tests/test_row_approval_binding.py, tests/gate.sh, specs/.auger/plan-approvals.jsonl, .coding-hermes/board/tasks.jsonl\\nPlan: read the script + tests, run bind script, run judge-packet, tamper test, board diff style check, pytest.\", \"key\": \"progress\"}",
+          "exit_code": 0,
+          "output_sha": "76b9af5f8bd50ac5b7978b29bc604c6cb41621aaa88c743bbb4d300fa10353d0"
+        },
+        {
+          "tool": "run_command",
+          "command": "ls -la scripts/ | head -50; echo ---; ls tests/test_row_approval_binding.py tests/gate.sh 2>&1; echo ---; ls specs/.auger/ 2>&1 | head; echo ---; ls .coding-hermes/board/ 2>&1",
+          "exit_code": 0,
+          "output_sha": "01f8cdc4876dc0e5009ad27a49488ae3a4699b9cc9672e60e49d7200a9864870"
+        },
+        {
+          "tool": "read_file",
+          "command": "read_file {\"path\": \"scripts/bind_row_approval.py\"}",
+          "exit_code": 0,
+          "output_sha": "e4f3280bf9ef85cea3b0222a916a65e31c1bfdd7d9c4cf2b6387127d2b3a7402"
+        },
+        {
+          "tool": "read_file",
+          "command": "read_file {\"path\": \"tests/test_row_approval_binding.py\"}",
+          "exit_code": 0,
+          "output_sha": "c57d6f0db5ae1e24bbc9237307e4bda1c08d93b86f069b1d4abc72c891422d9d"
+        },
+        {
+          "tool": "read_file",
+          "command": "read_file {\"limit\": 212, \"offset\": 400, \"path\": \"tests/test_row_approval_binding.py\"}",
+          "exit_code": 0,
+          "output_sha": "d7d1e59d575506953d64915e6e63a7e1165391864ee556357247a38b184e0920"
+        },
+        {
+          "tool": "search_pattern",
+          "command": "search_pattern {\"file_glob\": \"tests/gate.sh\", \"regex\": \"test_row_approval_binding\"}",
+          "exit_code": 0,
+          "output_sha": "5545d1a015f258cd6aaed405414685b6716639b319be3bf83819010f90a4dac8"
+        },
+        {
+          "tool": "run_command",
+          "command": ".venv/bin/python -m pytest tests/test_row_approval_binding.py -q 2>&1 | tail -15",
+          "exit_code": 0,
+          "output_sha": "2d742a0719de24bc906236f2aafc7e6e97c811d3839bc2a6c74c4b5a0821e525"
+        },
+        {
+          "tool": "run_command",
+          "command": ".venv/bin/python auger.py spec judge-packet --help 2>&1 | head -30; echo ===; .venv/bin/python auger.py spec plan-approve --help 2>&1 | head -20",
+          "exit_code": 0,
+          "output_sha": "6c30bf149ce256cdbce87f667c2148c416956d70185337794de59d56053067f3"
+        },
+        {
+          "tool": "run_command",
+          "command": "boardctl -C .coding-hermes/board show AUG-201 2>&1 | head -20; echo ===; grep -rl \"AUG-201-APPROVAL\" specs | head; echo ===; ls docs/qa/aug-201/ 2>&1; echo ===; wc -l specs/.auger/plan-approvals.jsonl; tail -c 400 specs/.auger/plan-approvals.jsonl",
+          "exit_code": 0,
+          "output_sha": "0510ac369dc0c0b5c17b591bb87bc00c5cbbda4dabe442e985ac0603accf291b"
+        },
+        {
+          "tool": "run_command",
+          "command": "git status --porcelain | head; echo ===; grep -c \"AUG-201-APPROVAL\" .coding-hermes/board/tasks.jsonl; echo ===; grep -o \"auger-approval-binding[^\\\"]*\" .coding-hermes/board/tasks.jsonl | head -3",
+          "exit_code": 0,
+          "output_sha": "f1cc5ef7f9174f8b5c844fe6f2367598805f99fef887e74da03dea5a51608109"
+        },
+        {
+          "tool": "run_command",
+          "command": ".venv/bin/python scripts/bind_row_approval.py --spec-root specs --task AUG-201-APPROVAL --plan AUG-201-PLAN --board .coding-hermes/board --ledger specs/.auger --canonical-row AUG-201 --approver auger-foreman-fastbuild-t3 > /tmp/aug201_bind.json 2>/tmp/aug201_bind.err; echo \"EXIT=$?\"; cat /tmp/aug201_bind.json | .venv/bin/python -c \"import json,sys; d=json.load(sys.stdin); print({k:d[k] for k in ('status','judge_exit','judge_stdout_path','ledger_line','note_applied','note_already_present','board_diff','export_status')})\"; head -3 /tmp/aug201_bind.err",
+          "exit_code": 0,
+          "output_sha": "9d1ca81323827331bc947d38e3e08282f49c4a367005d296ed8b845f562706e1"
+        },
+        {
+          "tool": "run_command",
+          "command": "wc -l specs/.auger/plan-approvals.jsonl; tail -1 specs/.auger/plan-approvals.jsonl | .venv/bin/python -c \"import json,sys; d=json.loads(sys.stdin.read()); print(d['plan'], d['decision'], d['approver'], d['digest'][:12])\"; echo ===; boardctl -C .coding-hermes/board show AUG-201 | .venv/bin/python -c \"import json,sys; d=json.load(sys.stdin); n=d['foreman_note']; print('packet=AUG-201-APPROVAL' in n, 'ef94f29b' in n, 'ch:trace' in n, '/specs/.auger/plan-approvals.jsonl' in n, 'judge-packets/AUG-201-PLAN-AUG-201-APPROVAL.json' in n)\"; echo ===; git status --porcelain; echo ===; cat .gitignore 2>/dev/null | grep -n auger",
+          "exit_code": 0,
+          "output_sha": "c70d05fd44c343f5a9e02394b44fc7fe25f7ec5ff3a7d821d3c88774e3b355a8"
+        },
+        {
+          "tool": "search_pattern",
+          "command": "search_pattern {\"file_glob\": \"auger.py\", \"regex\": \"stale-plan-digest\"}",
+          "exit_code": 0,
+          "output_sha": "4b9ed7da6248ba15761482a5c0cf2dc9d965fb1b930109d90ee1f3cf856b0c33"
+        },
+        {
+          "tool": "run_command",
+          "command": ".venv/bin/python auger.py spec judge-packet specs --plan AUG-201-PLAN --row AUG-201-APPROVAL --board .coding-hermes/board > /tmp/aug201_jp.json 2>/tmp/aug201_jp.err; echo \"EXIT=$?\"; cat /tmp/aug201_jp.json; echo \"--- stderr:\"; head -3 /tmp/aug201_jp.err",
+          "exit_code": 0,
+          "output_sha": "662ff8267cb96a32c41855c1202316aa94256d3db4397b675f198a70f0876adf"
+        },
+        {
+          "tool": "read_file",
+          "command": "read_file {\"limit\": 110, \"offset\": 10560, \"path\": \"auger.py\"}",
+          "exit_code": 0,
+          "output_sha": "41142a55867f95a5f06b881bcad3e32a6d7088bcf45db2cd038d323885255b5d"
+        },
+        {
+          "tool": "run_command",
+          "command": "git log --oneline -6 -- .coding-hermes/board/tasks.jsonl; echo ===; git log -S \"auger-approval-binding\" --oneline -- .coding-hermes/board/tasks.jsonl; echo ===; git log --oneline -4 -- specs/.auger/plan-approvals.jsonl specs/.auger/judge-packets/; echo ===; git ls-files specs/.auger; echo ===; grep -n '\"id\": *\"AUG-201-APPROVAL\"' .coding-hermes/board/tasks.jsonl | cut -c1-80",
+          "exit_code": 0,
+          "output_sha": "9173b144b188476bc4f919386a492af29317a0fb9ca6cc6b3b5aa5ba44e5fe9c"
+        },
+        {
+          "tool": "run_command",
+          "command": "git show fa22bb5 --stat | head -20; echo ===DIFF; git show fa22bb5 -- .coding-hermes/board/tasks.jsonl | head -8 | cut -c1-160; echo ===; git show fa22bb5 -- .coding-hermes/board/tasks.jsonl | grep -c '^-{' ; git show fa22bb5 -- .coding-hermes/board/tasks.jsonl | grep -c '^+{'; echo ===; git show fa22bb5 -- .coding-hermes/board/tasks.jsonl | grep '^-{' | cut -c1-80; git show fa22bb5 -- .coding-hermes/board/tasks.jsonl | grep '^+{' | cut -c1-80",
+          "exit_code": 0,
+          "output_sha": "51528cf39bdf9b472d7b3c61fae81adc7f70f373072ac04950a5e9dab48ef786"
+        },
+        {
+          "tool": "run_command",
+          "command": "boardctl -C .coding-hermes/board validate; echo \"VALIDATE_EXIT=$?\"; echo ===; boardctl --help 2>&1 | grep -i valid | head -3",
+          "exit_code": 0,
+          "output_sha": "5209cbb60d1300087112ad2ed7d2d608a8034cb9d93c803bda0fca0fb819acdf"
+        },
+        {
+          "tool": "run_command",
+          "command": "rm -rf /tmp/aug201-tamper && cp -r specs /tmp/aug201-tamper && sed -i 's/Bind the approved task-packet digest/TAMPERED prose after approval Bind the approved task-packet digest/' /tmp/aug201-tamper/spec-approval.xml && grep -c TAMPERED /tmp/aug201-tamper/spec-approval.xml; echo ===; .venv/bin/python auger.py spec judge-packet /tmp/aug201-tamper --plan AUG-201-PLAN --row AUG-201-APPROVAL --board .coding-hermes/board --ledger /tmp/aug201-tamper/.auger --repo-root /home/kara/auger > /tmp/aug201_tamp_out.json 2>/tmp/aug201_tamp_err.txt; echo \"TAMPER_EXIT=$?\"; echo \"--- stdout bytes: $(wc -c < /tmp/aug201_tamp_out.json)\"; echo \"--- stderr:\"; cat /tmp/aug201_tamp_err.txt",
+          "exit_code": 0,
+          "output_sha": "91314170cbd75e92a8ea4ff467b183a051cf9d69baf6681caec88b07a98b86cd"
+        },
+        {
+          "tool": "run_command",
+          "command": "grep -n \"task\" specs/spec-approval.xml | head; echo ===; sed -n '/<task /,/<\\/task>/p' specs/spec-approval.xml",
+          "exit_code": 0,
+          "output_sha": "85007124c92aad23013622df2b76a7674f66e0d75465bf9a684f4ce327b56cde"
+        },
+        {
+          "tool": "run_command",
+          "command": "rm -rf /tmp/aug201-tamper && cp -r specs /tmp/aug201-tamper && sed -i 's/so worker and judge read the same bytes./so worker and judge read the same TAMPERED-PROSE bytes./' /tmp/aug201-tamper/spec-approval.xml && grep -c TAMPERED-PROSE /tmp/aug201-tamper/spec-approval.xml; echo ===; .venv/bin/python auger.py spec judge-packet /tmp/aug201-tamper --plan AUG-201-PLAN --row AUG-201-APPROVAL --board .coding-hermes/board --ledger /tmp/aug201-tamper/.auger --repo-root /home/kara/auger > /tmp/aug201_tamp_out.json 2>/tmp/aug201_tamp_err.txt; echo \"TAMPER_EXIT=$?\"; echo \"--- stdout bytes: $(wc -c < /tmp/aug201_tamp_out.json)\"; cat /tmp/aug201_tamp_out.json; echo \"--- stderr:\"; cat /tmp/aug201_tamp_err.txt",
+          "exit_code": 0,
+          "output_sha": "8b27bd0ee929b696dcda5fb9d945f3606d4570357a7562c612254350c671ffdb"
+        },
+        {
+          "tool": "run_command",
+          "command": "boardctl -C .coding-hermes/board show AUG-201-APPROVAL | .venv/bin/python -c \"import json,sys; d=json.load(sys.stdin); r=d.get('reasoning') or ''; print('id:',d['id']); print('digest ef94f29b in reasoning:', 'ef94f29b67c65ee4534b95a086d6d1ce0159804888300865a43fc35e13cbf5b9' in r); print('ch:trace in reasoning:', 'ch:trace' in r); print('AC verbatim:', 'tamper evidence proven' in (d.get('acceptance_criteria') or ''))\"",
+          "exit_code": 0,
+          "output_sha": "f9c81e0e236099aba40050fed71571fdf70b4e8a008af303dbdee002b0987501"
+        },
+        {
+          "tool": "run_command",
+          "command": "boardctl -C .coding-hermes/board show AUG-201-APPROVAL | .venv/bin/python -c \"\nimport json,sys\nd=json.load(sys.stdin)\nr=d.get('reasoning') or ''\nprint('len:', len(r))\nprint(r[:600].replace(chr(10),' | '))\nprint('...')\nprint(r[-400:].replace(chr(10),' | '))\n\"",
+          "exit_code": 0,
+          "output_sha": "739204a66069f018ec0c2eaf0d991a93c9240e72537a76f54608e38123c5098b"
+        },
+        {
+          "tool": "sandbox_write",
+          "command": "sandbox_write {\"content\": \"PASS: scripts/bind_row_approval.py exists (13.6KB); live run exit 0, stdout status=bound, judge_exit=0, ledger_line=3 (specs/.auger/plan-approvals.jsonl grew 2\\u21923 lines with a new approved record for AUG-201-PLAN by auger-foreman-fastbuild-t3, digest 5a153f7f...); canonical row AUG-201 foreman_note carries packet=AUG-201-APPROVAL, digest ef94f29b..., ch:trace marker, ledger path and judge-packet path (verified via boardctl show grep True\\u00d75). All row writes go through boardctl subprocess (bind_row_approval.py _boardctl, lines ~118-130 and update call ~221); no hand JSONL serialization anywhere in the script.\", \"key\": \"verified_0\"}",
+          "exit_code": 0,
+          "output_sha": "0dcc3f28f40e088513a062dd3ee719d5011643767c6a44aa4629009dbdf981f7"
+        },
+        {
+          "tool": "sandbox_write",
+          "command": "sandbox_write {\"content\": \"PASS: live run `.venv/bin/python auger.py spec judge-packet specs --plan AUG-201-PLAN --row AUG-201-APPROVAL --board .coding-hermes/board` \\u2192 EXIT=0, stdout JSON with \\\"path\\\": \\\"specs/.auger/judge-packets/AUG-201-PLAN-AUG-201-APPROVAL.json\\\" and full packet (5 ACs, task AUG-201-APPROVAL, 3 test_refs into tests/test_row_approval_binding.py).\", \"key\": \"verified_1\"}",
+          "exit_code": 0,
+          "output_sha": "6608d74da17ec5a0e087559ce3ca3e902ee84aaacdac0f6f4f818aca98ab2018"
+        },
+        {
+          "tool": "sandbox_write",
+          "command": "sandbox_write {\"content\": \"PASS: copied spec root /tmp/aug201-tamper with one block mutated (task prose 'TAMPERED-PROSE', verified 1 occurrence): same judge-packet invocation exited 2, stdout 0 bytes (no packet), stderr: `spec error (stale-plan-digest): AUG-201-PLAN: approved plan 5a153f7f...ca14 does not match the current plan 9ca1cf26...3342f \\u2014 the plan changed after approval, so re-approve the new digest`. Typed refusal naming plan id + approved digest + current digest + required remedy. Unmutated real root still exits 0 (verified_1 run). Also matches in-code refusal at auger.py:10637 and the AC3 test asserting the same typed refusal + that a new ledger decision alone still refuses (board-row-not-approved-packet).\", \"key\": \"verified_2\"}",
+          "exit_code": 0,
+          "output_sha": "032447d7e0a70209a8be47c88f491168c495b8e0882d334197e55cc9641fc59e"
+        },
+        {
+          "tool": "sandbox_write",
+          "command": "sandbox_write {\"content\": \"PASS: bind commit fa22bb5 (\\\"stage AUG-177/AUG-201 lifecycle tasks; bind AUG-201 approval on main\\\") touches .coding-hermes/board/tasks.jsonl with exactly 1 removed ('-{' id AUG-201) + 2 added lines ('+{' id AUG-201 with the note, '+{' id AUG-201-APPROVAL bind row) \\u2014 the AUG-201 row is one removed + one added, the second added line is the new bind row (330\\u2192331 lines), no full-file re-serialization. boardctl -C .coding-hermes/board validate \\u2192 RESULT: OK (450 warning(s)), exit 0, all warnings legacy pre-existing (line 1 NEVER-DONE, events.jsonl legacy ids); errors 0.\", \"key\": \"verified_3\"}",
+          "exit_code": 0,
+          "output_sha": "be097d8022e2e5893b038860137846f1d0a7893cb59a63f3a74a7cfbad4dc551"
+        },
+        {
+          "tool": "sandbox_write",
+          "command": "sandbox_write {\"content\": \"PASS: `.venv/bin/python -m pytest tests/test_row_approval_binding.py -q` \\u2192 exit_code 0, output `.... [100%] 4 passed in 4.90s`. tests/gate.sh:273 pytest arm includes tests/test_row_approval_binding.py in the file list. Also matches prior-stage full gate run: GATE PASS.\\n\", \"key\": \"verified_4\"}",
+          "exit_code": 0,
+          "output_sha": "a937228ff6f9483d8eb0de465dad1871348304e279d652afb4e5b7d53f88ffac"
+        },
+        {
+          "tool": "sandbox_write",
+          "command": "sandbox_write {\"content\": \"PASS (derived 0): idempotent re-run verified live \\u2014 second invocation of scripts/bind_row_approval.py with identical args exited 0, status=bound, note_applied=False, note_already_present=True (the note is appended once per digest), export_status=unchanged, board_diff empty (330\\u2192330 lines, no changed rows), and judge-packet still exited 0 with the packet path. Ledger is append-only by design (a fresh decision per run is the documented contract in the script docstring and matches the append-only ledger semantics of auger plan-approve).\", \"key\": \"verified_derived_0\"}",
+          "exit_code": 0,
+          "output_sha": "80e40f14a22071bbcd567b8be2e04de67a7322b95838328055c500f81dc103de"
+        },
+        {
+          "tool": "sandbox_write",
+          "command": "sandbox_write {\"content\": \"All 5 given criteria + 1 derived criterion verified. All PASS.\\nverified_0: bind script live run (exit 0, bound, boardctl-only writes, ledger record)\\nverified_1: judge-packet exit 0 with path on stdout against real board\\nverified_2: tamper \\u2192 typed stale-plan-digest refusal naming plan id + both digests + remedy, no packet; unmutated root exit 0\\nverified_3: bind commit fa22bb5 tasks.jsonl = 1 removed + 1 added for AUG-201 row (+1 new bind row); boardctl validate RESULT: OK exit 0\\nverified_4: pytest 4 passed; gate.sh:273 arm carries the file\\nverified_derived_0: idempotent re-run (note_already_present, export unchanged, judge still 0)\\nVerdict: COMPLETE. No failure modes beyond what's already covered by tests.\", \"key\": \"final\"}",
+          "exit_code": 0,
+          "output_sha": "d01c0d8d7b40e4997da203b53da6ff21ea2efd3973f2eb687d211ff8385d6a7e"
+        }
+      ]
+    },
+    "fix_verification": {
+      "id": "fix_verification",
+      "passed": true,
+      "any_failed": false,
+      "summary": "fix_verification: 0 finding(s) verified",
+      "steps": [
+        {
+          "id": "fix_verification",
+          "type": "fix_verification",
+          "passed": true,
+          "output": "fix_verification: 0 finding(s) verified",
+          "error": "",
+          "data": {
+            "dispositions": [],
+            "counts": {}
+          }
+        }
+      ]
+    }
+  },
+  "context_stats": {
+    "diff_source": "working-tree",
+    "diff_bytes": 0,
+    "prompt_bytes": 7499
+  },
+  "review": {
+    "reviewer_email": "totalwindupflightsystems@gmail.com",
+    "reviewer_name": "totalwindupflightsystems",
+    "commit_author_email": "totalwindupflightsystems@gmail.com",
+    "commit_author_name": "totalwindupflightsystems",
+    "self_review": true,
+    "findings": [],
+    "summary": "The diff is bookkeeping-only (wave-state JSON status updates and an appended approval log line) with internally consistent cross-references (AUG-201 'plan 5a153f7f' matches the approvals digest prefix; AUG-164's evidence chain matches its closing_verdict/closing_run) and no executable code, so no evidenced defect fires.",
+    "raw_reply": "",
+    "retry": {
+      "count": 1,
+      "raw_reply": "{\"findings\":[],\"summary\":\"The diff is bookkeeping-only (wave-state JSON status updates and an appended approval log line) with internally consistent cross-references (AUG-201 'plan 5a153f7f' matches the approvals digest prefix; AUG-164's evidence chain matches its closing_verdict/closing_run) and no executable code, so no evidenced defect fires.\"}"
+    },
+    "review_state": {
+      "emitted": [],
+      "carried": []
+    }
+  },
+  "tier1": {
+    "passed": true,
+    "any_failed": false,
+    "summary": "  \u2713 lint: scanners: nice=nice -n 10\n  \u2713 secrets: secrets: scanners=gitleaks+builtin cross-check\n  \u2713 tests: scanners: nice=nice -n 10",
+    "source": "pipeline",
+    "lanes": {},
+    "total_wall_seconds": 0.0
+  },
+  "summary": "Stage tier1: PASS\n    \u2713 lint: scanners: nice=nice -n 10\n  \u2713 secrets: secrets: scanners=gitleaks+builtin cross-check\n  \u2713 tests: scanners: nice=nice -n 10\n\nStage tier2: PASS\n  COMPLETE\n  \u2713 PROOF: scripts/bind_row_approval.py exists and runs the full flow \u2014 .venv/bin/python scripts/bind_row_approval.py --spec-root specs --task AUG-201-APPROVAL --plan AUG-201-PLAN --board .coding-hermes/board --ledger specs/.auger --canonical-row AUG-201 --approver auger-foreman-fastbuild-t3 exits 0 with status=bound, appending the plan decision to specs/.auger/plan-approvals.jsonl and recording packet id, digest, trace and ledger path on the canonical row via boardctl (never a hand-serialized JSONL edit). FAILIF: exit nonzero, a hand-serialized row write, or a missing ledger record.: Ran the exact command live: EXIT=0, stdout summary JSON has status=bound, judge_exit=0, ledger_line=3; specs/.auger/plan-approvals.jsonl grew 2\u21923 lines with a new record {plan: AUG-201-PLAN, decision: approved, approver: auger-foreman-fastbuild-t3, digest 5a153f7f\u2026}. boardctl show AUG-201 foreman_note contains packet=AUG-201-APPROVAL, digest ef94f29b\u2026, ch:trace marker, ledger path and judge-packet path (5/5 grep checks True). The script writes rows only via boardctl subprocess (_boardctl in scripts/bind_row_approval.py:118-130, update call at ~line 221, task-export create at ~248); grep of the script shows no hand JSONL serialization \u2014 it only READS tasks.jsonl for the diff assertion.\n  \u2713 PROOF: after the bind, auger.py spec judge-packet specs --plan AUG-201-PLAN --row AUG-201-APPROVAL --board .coding-hermes/board exits 0 with the packet path on stdout against the real board. FAILIF: exit nonzero or no packet path.: Ran the exact command live: EXIT=0, stdout JSON ends with \"path\": \"specs/.auger/judge-packets/AUG-201-PLAN-AUG-201-APPROVAL.json\" and carries the full packet (5 acceptance blocks, task AUG-201-APPROVAL, 3 test_refs into tests/test_row_approval_binding.py).\n  \u2713 PROOF: tamper evidence \u2014 on a copied spec root with one block mutated, the same judge-packet invocation refuses with a typed refusal (stale-plan-digest) naming the plan id and the approved vs current digests, and states a new ledger decision is required; the unmutated root still exits 0. FAILIF: the tampered root emits a packet, or the refusal is untyped.: Copied specs/ to /tmp/aug201-tamper and mutated one block (task prose, sed verified 1 occurrence of TAMPERED-PROSE). Same invocation with --ledger /tmp/aug201-tamper/.auger: TAMPER_EXIT=2, stdout 0 bytes (no packet emitted), stderr: 'spec error (stale-plan-digest): AUG-201-PLAN: approved plan 5a153f7f\u2026ca14 does not match the current plan 9ca1cf26\u20263342f \u2014 the plan changed after approval, so re-approve the new digest' (typed code, plan id, both digests, required remedy). Unmutated root exits 0 (criterion 2 run). In-code source of the refusal: auger.py:10633-10639; the AC3 test additionally proves a fresh ledger decision alone still refuses (board-row-not-approved-packet).\n  \u2713 PROOF: the board write is style-preserving \u2014 the tasks.jsonl physical diff for the touched row is one removed plus one added line (no full-file re-serialization) and boardctl validate reports 0 errors. FAILIF: a multi-line rewrite or validate errors.: git show fa22bb5 -- .coding-hermes/board/tasks.jsonl (the commit that landed the bind): grep -c '^-{' = 1 (the AUG-201 row, one removed) and grep -c '^+{' = 2 (the same AUG-201 row re-added in place + the new AUG-201-APPROVAL bind row appended; 330\u2192331 lines) \u2014 no full-file re-serialization; commit message names packet digest ef94f29b and judge-packet exit 0 on the real board. boardctl -C .coding-hermes/board validate \u2192 'RESULT: OK (450 warning(s))', VALIDATE_EXIT=0; all warnings are legacy pre-existing rows (line 1 NEVER-DONE, evidence_run_id drift, legacy event ids), errors 0.\n  \u2713 PROOF: tests green \u2014 .venv/bin/python -m pytest tests/test_row_approval_binding.py -q passes (4 passed), and tests/gate.sh carries the file in its pytest arm. FAILIF: any FAILED line or the gate arm missing.: Ran `.venv/bin/python -m pytest tests/test_row_approval_binding.py -q` fresh: exit_code 0, output '.... [100%] 4 passed in 4.90s'. tests/gate.sh:273 pytest arm includes tests/test_row_approval_binding.py in the file list (search confirmed count=1), and the prior-stage full gate run ended GATE PASS.\n  \u2713 Idempotent re-run: invoking the bind script a second time on the same inputs does not duplicate the note, rewrite other rows, or break the judge handoff: Re-ran the identical bind command live: EXIT=0, status=bound, note_applied=False, note_already_present=True (note appended once per digest), export_status=unchanged, board_diff 330\u2192330 lines with zero changed/added/removed ids, and judge-packet still exited 0 with the packet path. The append-only ledger decision per run matches the documented ledger contract (auger.py:10565-10570: 'append-only, the LATEST record for a plan is the decision').\nAll five criteria verified with live command runs \u2014 the bind script exits 0 with status=bound writing only through boardctl, judge-packet exits 0 with the packet path against the real board, the tampered root gets a typed stale-plan-digest refusal while the clean root succeeds, the bind commit shows a one-removed/one-added physical diff with boardctl validate OK, the 4 tests pass and the gate arm carries the file \u2014 plus a derived idempotency re-run check passing. [uncovered failure paths: failure mode 0 (A spec block is edited after approval and an operator re-approves the new digest into the ledger while the canonical row still carries the old approved bytes \u2014 the handoff refuses until the row is re-exported, which could look like a broken pipeline rather than the designed tamper stop): detected_by cites tests/test_row_approval_binding.py::test_tampered_corpus_refuses_judge_packet_and_cannot_be_silently_refreshed but no tool result in this run shows it ran \u2014 uncovered failure path]\n\nStage fix_verification: PASS\n  fix_verification: 0 finding(s) verified\n\nOverall: PASS \u2713",
+  "evaluated_at": "2026-11-30T22:41:31.077944",
+  "supersedes": null,
+  "superseded_by": null,
+  "evidence": {
+    "collected_at": "2026-11-30T22:41:31.123132+00:00",
+    "items": [
+      {
+        "name": "patch",
+        "label": "Landed commit patch",
+        "file": "commit.patch",
+        "bytes": 262176,
+        "truncated": true,
+        "source": "git show 4d94c8114d06"
+      },
+      {
+        "name": "worktree",
+        "label": "Working-tree diff (graded)",
+        "file": "worktree.patch",
+        "bytes": 5090,
+        "truncated": false,
+        "source": "git diff HEAD (working tree)"
+      }
+    ],
+    "task_id": "AUG-201"
+  }
+}
