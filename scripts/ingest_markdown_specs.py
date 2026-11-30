@@ -175,9 +175,212 @@ PROJECTS: dict[str, dict] = {
             "XML render is authored for audit files",
         },
     },
+    "hermes-canopy": {
+        "prefix": "HC",
+        "spec_id": "HERMES-CANOPY-CORPUS",
+        "scope": "ingest.hermes-canopy",
+        "source_root": "/home/kara/hermes-canopy/specs",
+        "globs": ["*.md"],
+        "blocks_depends": True,  # AUG-177: the `**Blocks:**` header -> depends-on edges
+        "source_label": "hermes-canopy repo, specs/ (33 SPEC-* spec files plus "
+        "ARCHITECTURE.md, AGENTS.md and the 8 T1.x research notes — every .md in the "
+        "source root converts, nothing excluded)",
+    },
 }
 
 MAX_ID = 80
+
+# ---------------------------------------------------------------- AUG-177 (hermes-canopy)
+# The canopy specs open with a header blockquote whose `**Blocks:**` field names the
+# documents/tasks each spec BLOCKS (canopy meaning: the listed things DEPEND on this spec —
+# confirmed against each file's own "Hilo Impact" / "What depends on this component"
+# tables). That header maps onto auger's `depends-on` edge with the direction INVERTED: the
+# named target's preamble block carries `depends-on=<this file's preamble id>`. Task/phase
+# ids (BE-05, FE-02, "Phase 3", TEST-02, ...) are NOT documents in the source set, so they
+# are recorded as unresolved tokens with a named reason instead of being silently dropped
+# or emitted as dangling references.
+
+DOC_ID_RE = re.compile(r"^SPEC-[A-Z0-9][A-Z0-9-]*$")
+BLOCKS_TAG = "**Blocks:**"
+#: A resolved Blocks token class: canopy task-board ids / phases, not spec documents.
+UNRESOLVED_TASK_TOKEN_REASON = (
+    "task-board or phase identifier, not a SPEC-* document in the source set — "
+    "carried in the preamble prose verbatim, not emitted as a depends-on edge "
+    "(it would be a dangling reference)"
+)
+UNRESOLVED_SELF_TOKEN_REASON = (
+    "the file names itself in its own Blocks header — a self reference is refused "
+    "by the corpus loader"
+)
+UNRESOLVED_NON_SPEC_SOURCE_REASON = (
+    "this source document has no SPEC-* document id of its own (architecture/research "
+    "file), so its Blocks tokens are carried verbatim in the preamble prose and not "
+    "mapped to depends-on edges"
+)
+UNRESOLVED_RANGE_TOKEN_REASON = (
+    "a range expression in the Blocks header (\"X through Y\"), not a single document — "
+    "carried verbatim, not mapped"
+)
+NO_BLOCKS_HEADER_NOTE = (
+    "no `**Blocks:**` header in this file — nothing to map to depends-on edges"
+)
+
+
+def blocks_dependency_token_reason(token: str) -> str:
+    """The named reason an unmapped Blocks token did NOT become a depends-on edge."""
+    first = token.split()[0] if token.split() else token
+    if DOC_ID_RE.match(first) and first.rstrip(":") == first and "-" in first:
+        return UNRESOLVED_SELF_TOKEN_REASON
+    if re.search(r"\bthrough\b", token, flags=re.IGNORECASE):
+        return UNRESOLVED_RANGE_TOKEN_REASON
+    return UNRESOLVED_TASK_TOKEN_REASON
+
+
+def read_source_text(path: Path) -> str:
+    """The one text read every consumer of a source file shares."""
+    return path.read_text(encoding="utf-8", errors="replace")
+
+
+def doc_id_of_source(text: str) -> str | None:
+    """The SPEC-* document id a file's own `# ` title declares, else None.
+
+    Canopy H1s start with the id (`# SPEC-DM-01 — Tree Node & Edge DDL`); ARCHITECTURE.md,
+    AGENTS.md and the T1.x research notes do not carry one and are not edge endpoints.
+    """
+    for line in text.splitlines():
+        if line.startswith("# "):
+            first = line[2:].split()[0] if line[2:].split() else ""
+            candidate = first.rstrip(":")
+            return candidate if DOC_ID_RE.match(candidate) else None
+    return None
+
+
+def blocks_header_tokens(text: str) -> list[str]:
+    """The comma-separated token list of the file's `**Blocks:**` header field.
+
+    The header lives in the top blockquote; the field is one canonical line per source
+    (probed: no canopy Blocks list wraps). Tokens keep their parenthetical annotation
+    (`SPEC-PL-02 (File Viewer Plugins)`) so the manifest records what the source wrote.
+    """
+    for line in text.splitlines():
+        if BLOCKS_TAG in line:
+            raw = line.split(BLOCKS_TAG, 1)[1].strip()
+            return [chunk.strip() for chunk in raw.split(",") if chunk.strip()]
+    return []
+
+
+def blocks_dependency_targets(
+    project: str, paths: list[Path]
+) -> tuple[dict[Path, tuple[str, ...]], dict[Path, dict]]:
+    """Plan the Blocks-header -> depends-on edges for one project (AUG-177).
+
+    Returns (per-file `depends-on` targets for the preamble block, per-file report) and
+    refuses loudly when the declared token graph is cyclic or a token maps to more than
+    one document — a converter that emitted a dangling or cycle edge would hand the corpus
+    loader a refusal it should never see.
+    """
+    prefix = PROJECTS[project]["prefix"]
+    parsed: dict[Path, dict] = {}
+    by_doc_id: dict[str, Path] = {}
+    for path in paths:  # source_files() order is sorted, so the pass is deterministic
+        text = read_source_text(path)
+        file_slug = slug(Path(path).stem)[:24] or "DOC"
+        preamble_id = block_id(prefix, file_slug, "PREAMBLE", 0)
+        doc_id = doc_id_of_source(text)
+        if doc_id is not None:
+            owner = by_doc_id.get(doc_id)
+            if owner is not None:
+                raise SystemExit(
+                    f"{project}: Blocks-token graph ambiguous — {doc_id} is declared by "
+                    f"both {owner.name} and {path.name}; refusing to emit edges whose "
+                    "resolution depends on which file you happen to read first"
+                )
+            by_doc_id[doc_id] = path
+        parsed[path] = {
+            "doc_id": doc_id,
+            "preamble_id": preamble_id,
+            "tokens": blocks_header_tokens(text),
+        }
+    dep_edges: dict[Path, set[Path]] = {}
+    reports: dict[Path, dict] = {}
+    for path, info in parsed.items():
+        tokens = info["tokens"]
+        if not tokens:
+            reports[path] = {
+                "no_blocks_header": True,
+                "note": NO_BLOCKS_HEADER_NOTE,
+                "doc_id": info["doc_id"],
+                "blocks_tokens": [],
+                "resolved": [],
+                "unresolved_tokens": [],
+            }
+            continue
+        resolved: list[dict] = []
+        unresolved: list[dict] = []
+        for token in tokens:
+            head = token.split()[0].rstrip(":") if token.split() else ""
+            target = by_doc_id.get(head)
+            if target is None:
+                unresolved.append(
+                    {
+                        "token": token,
+                        "reason": UNRESOLVED_NON_SPEC_SOURCE_REASON
+                        if info["doc_id"] is None
+                        else blocks_dependency_token_reason(token),
+                    }
+                )
+                continue
+            if target == path:
+                unresolved.append(
+                    {"token": token, "reason": UNRESOLVED_SELF_TOKEN_REASON}
+                )
+                continue
+            resolved.append(
+                {
+                    "token": token,
+                    "blocked_source": rel_source(project, target),
+                    "blocked_block_id": info["preamble_id"],
+                }
+            )
+            dep_edges.setdefault(target, set()).add(path)
+        reports[path] = {
+            "no_blocks_header": False,
+            "doc_id": info["doc_id"],
+            "blocks_tokens": tokens,
+            "resolved": resolved,
+            "unresolved_tokens": unresolved,
+        }
+    # Cycle refusal BEFORE any emission: canopy's graph is a DAG (probed); a future
+    # upstream edit that closes a loop must fail here, not inside the corpus loader.
+    # dep_edges goes BLOCKED -> BLOCKER (the depends-on direction the loader sees).
+    state: dict[Path, str] = {}
+
+    def visit(path: Path, chain: list[Path]) -> None:
+        if path in state:
+            if state[path] == "open":
+                names = " -> ".join(p.name for p in chain[chain.index(path):] + [path])
+                raise SystemExit(
+                    f"{project}: Blocks-token graph is cyclic ({names}) — depends-on "
+                    "edges would be refused by the loader's reference-cycle check"
+                )
+            return
+        state[path] = "open"
+        for blocker in sorted(dep_edges.get(path, ()), key=str):
+            visit(blocker, chain + [path])
+        state[path] = "done"
+
+    for start in sorted(parsed, key=str):
+        visit(start, [])
+    # The emitted edges live on the BLOCKED file's preamble and point at each BLOCKER's
+    # preamble — the invert of the canopy "Blocks: X" reading, so the corpus graph and
+    # the loader's forward closure (depends-on) say what the source says.
+    targets = {
+        path: tuple(
+            sorted((parsed[b]["preamble_id"] for b in dep_edges.get(path, ())), key=str)
+        )
+        for path in parsed
+    }
+    return targets, reports
 
 
 def slug(text: str, upper: bool = True) -> str:
@@ -291,8 +494,9 @@ def rel_source(project: str, path: Path) -> str:
         "code-factory": "code-factory/specs",
         "auger-docs": "docs",
         "coding-hermes-director": "coding-hermes-director",
+        "hermes-canopy": "hermes-canopy/specs",
         "fixture": "fixture",
-    }[project]
+    }.get(project, project)
     return f"{label}/{path.relative_to(root).as_posix()}"
 
 
@@ -367,13 +571,21 @@ def source_revision(source_root: str | Path) -> str | None:
 
 
 def convert_source_document(
-    project: str, path: Path, file_slug: str, out_path: Path, document_label: str
+    project: str,
+    path: Path,
+    file_slug: str,
+    out_path: Path,
+    document_label: str,
+    depends_on: tuple[str, ...] = (),
 ) -> dict:
     """Convert ONE markdown source into one XML document; return its manifest record.
 
     Shared by the AUG-176 glob pipeline and the AUG-204 full-tree pipeline. `file_slug`
     is decided by the CALLING pipeline (stem slug for the pinned AUG-176 flat set;
     parent-path-aware slug for full-tree files that share stems across directories).
+    `depends_on` (AUG-177, empty for every AUG-176 project) is emitted as a
+    `depends-on` attribute on the file's PREAMBLE block only — one edge per Blocks
+    header, so the document-level dependency graph stays the one the source wrote.
     """
     config = PROJECTS[project]
     prefix = config["prefix"]
@@ -399,9 +611,13 @@ def convert_source_document(
         # character reference parses back to the identical text (an xml-structure change,
         # not a prose change — the loader unescapes it).
         body = body.replace("ch:trace", "ch&#58;trace")
+        attributes = ""
+        if depends_on and section["ordinal"] == 0:
+            attributes = f' depends-on="{" ".join(depends_on)}"'
         parts.append(
-            f'  <section id="{bid}" kind="section" status="active" version="1.0.0" '
-            f'applies-to="{scope}">'
+            f'  <section id="{bid}" kind="section" status="active" version="1.0.0"'
+            f"{attributes}"
+            f' applies-to="{scope}">'
         )
         parts.append(body)
         parts.append("  </section>")
@@ -760,17 +976,48 @@ def convert_project(project: str, out_root: Path) -> dict:
     revision = source_revision(config["source_root"])
     if revision:
         manifest["source_revision"] = revision  # AUG-198: the upstream state bound here
-    for path in source_files(project):
+    paths = source_files(project)
+    depends_plan: dict[Path, tuple[str, ...]] = {}
+    depends_report: dict[Path, dict] = {}
+    if config.get("blocks_depends"):
+        # AUG-177: plan the Blocks-header -> depends-on edges BEFORE emission so a
+        # cyclic/ambiguous declared graph refuses loudly and no edge is emitted half-done.
+        depends_plan, depends_report = blocks_dependency_targets(project, paths)
+    for path in paths:
         file_slug = slug(Path(path).stem)[:24] or "DOC"
         out_path = out_root / (Path(path).stem + ".xml")
         record = convert_source_document(
-            project, path, file_slug, out_path, out_path.name
+            project,
+            path,
+            file_slug,
+            out_path,
+            out_path.name,
+            depends_on=depends_plan.get(path, ()),
         )
+        if config.get("blocks_depends"):
+            record["blocks_depends"] = depends_report[path]
+            record["blocks_depends"]["depends_on_targets"] = list(
+                depends_plan.get(path, ())
+            )
         manifest["documents"].append(record)
         manifest["totals"]["files"] += 1
         manifest["totals"]["sections"] += record["section_count"]
         manifest["totals"]["blocks"] += record["block_count"]
         manifest["totals"]["skipped"] += len(record["skipped"])
+    if config.get("blocks_depends"):
+        # AUG-177 bookkeeping, additive keys the corpus loader and validate_manifest
+        # ignore: how many declare-level edges were actually emitted and how many Blocks
+        # tokens stayed unmapped (each with a named reason in the documents' records).
+        manifest["totals"]["depends_edges"] = sum(
+            len(d["blocks_depends"]["depends_on_targets"])
+            for d in manifest["documents"]
+            if d.get("blocks_depends")
+        )
+        manifest["totals"]["unresolved_dep_tokens"] = sum(
+            len(d["blocks_depends"]["unresolved_tokens"])
+            for d in manifest["documents"]
+            if d.get("blocks_depends")
+        )
     # Regeneration hygiene: an XML document that no longer maps to a source (an excluded
     # file's output from an earlier run, say) must not linger in the corpus root — the
     # loader indexes every *.xml under the root, so a stale document silently re-enters

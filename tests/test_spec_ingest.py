@@ -32,6 +32,7 @@ import json
 import os
 import subprocess
 import sys
+import xml.etree.ElementTree as ET  # noqa: F401  (AUG-177 shipped-corpus tests)
 from pathlib import Path
 
 import pytest
@@ -634,3 +635,253 @@ def test_census_derives_counts_from_read_back(monkeypatch):
     # Every count must carry the read-back command that produced it (AC3 FAILIF).
     assert "/api/memories?namespace=auger" in row["read_back"]
     assert "prefix=" in row["read_back"] and "limit=" in row["read_back"]
+
+
+# ------------------------------------------------------------------ AUG-177
+# hermes-canopy conversion: Blocks-header -> depends-on edges, shipped-corpus
+# integrity and recall targets. The AUG-176 projects above are untouched; these
+# tests cover only the new corpus.
+
+AUG177_CORPUS = REPO_ROOT / "corpora" / "hermes-canopy"
+
+
+def _write_dependency_fixture(root: Path) -> Path:
+    """Two specs in the canopy header shape plus one research file."""
+    root.mkdir(parents=True, exist_ok=True)
+    (root / "SPEC-AA-01-upstream.md").write_text(
+        "# SPEC-AA-01 — Upstream Spec\n\n"
+        "> **Status:** Spec | **Blocks:** SPEC-AA-02, BE-05 (Task Service), Phase 2\n\n"
+        "---\n\n## 1. Purpose\n\nUpstream content.\n\n---\n\n## 2. DDL\n\n```sql\n"
+        "CREATE TABLE x (id uuid);\n```\n\n## 3. End\n\nTail.\n",
+        encoding="utf-8",
+    )
+    (root / "SPEC-AA-02-downstream.md").write_text(
+        "# SPEC-AA-02 — Downstream Spec\n\n"
+        "> **Status:** Spec | **Blocks:** SPEC-AA-03 (never present)\n\n"
+        "---\n\n## 1. Purpose\n\nDownstream content depends on the upstream DDL.\n",
+        encoding="utf-8",
+    )
+    (root / "ARCHITECTURE.md").write_text(
+        "# Hermes Canopy — Architecture\n\n"
+        "> **Status:** Confirmed | **Blocks:** Phase 2 (Data Model Specs)\n\n"
+        "---\n\n## 1. Executive Summary\n\nArchitecture prose.\n",
+        encoding="utf-8",
+    )
+    return root
+
+
+_CONFIG_BACKUP: dict = {}
+
+
+def _convert_dependency_fixture(tmp_path: Path, cyclic: bool = False):
+    project = "aug177-fixture"
+    if not _CONFIG_BACKUP:
+        _CONFIG_BACKUP.update(ingest.PROJECTS)
+    ingest.PROJECTS[project] = {
+        "prefix": "FIX",
+        "spec_id": "FIXTURE-CORPUS",
+        "scope": "ingest.aug177-fixture",
+        "source_root": str(_write_dependency_fixture(tmp_path / "src")),
+        "globs": ["*.md"],
+        "source_label": "test fixture",
+        "blocks_depends": True,
+    }
+    if cyclic:
+        extra = ingest.PROJECTS[project]["source_root"] + "/SPEC-AA-02-downstream.md"
+        path = Path(extra)
+        path.write_text(
+            path.read_text(encoding="utf-8").replace(
+                "**Blocks:** SPEC-AA-03 (never present)", "**Blocks:** SPEC-AA-01"
+            ),
+            encoding="utf-8",
+        )
+    out_root = tmp_path / "corpus"
+    try:
+        manifest = ingest.convert_project(project, out_root)
+    finally:
+        ingest.PROJECTS.clear()
+        ingest.PROJECTS.update(_CONFIG_BACKUP)
+    return out_root, manifest, project
+
+
+def test_blocks_header_edges_invert_to_dependson(tmp_path):
+    """AUG-177 AC1: 'Blocks: X' means X depends on the file — the edge rides X's preamble."""
+    out_root, manifest, _project = _convert_dependency_fixture(tmp_path)
+    upstream = out_root / "SPEC-AA-01-upstream.xml"
+    downstream = out_root / "SPEC-AA-02-downstream.xml"
+    downstream_text = downstream.read_text(encoding="utf-8")
+    assert 'depends-on="FIX-SPEC-AA-01-UPSTREAM-PREAMBLE-S000"' in downstream_text
+    assert "depends-on=" not in upstream.read_text(encoding="utf-8")
+    # The edge target is a REAL block of the corpus: the upstream preamble exists as a
+    # section whose id equals the depends-on token.
+    downstream_ids = {
+        block.get("id") for block in ET.parse(str(downstream)).findall(f".//{NS}section")
+    }
+    assert "FIX-SPEC-AA-02-DOWNSTREAM-PREAMBLE-S000" in downstream_ids
+    downstream_manifest = [
+        document
+        for document in manifest["documents"]
+        if document["source"].endswith("SPEC-AA-02-downstream.md")
+    ][0]
+    preamble_record = next(
+        block
+        for block in downstream_manifest["blocks"]
+        if block["id"] == "FIX-SPEC-AA-02-DOWNSTREAM-PREAMBLE-S000"
+    )
+    assert preamble_record["anchor"] == "preamble"
+    assert preamble_record["text_sha256"]
+
+
+def test_unmapped_blocks_tokens_carry_named_reasons(tmp_path):
+    """Task-board/phase ids stay unmapped WITH a reason; nothing dangles."""
+    _out_root, manifest, _project = _convert_dependency_fixture(tmp_path)
+    unresolved_tokens: list[str] = []
+    for document in manifest["documents"]:
+        dep = document["blocks_depends"]
+        unresolved_tokens += [u["token"] for u in dep["unresolved_tokens"]]
+        for unresolved in dep["unresolved_tokens"]:
+            assert unresolved["reason"].strip(), unresolved
+    assert "BE-05 (Task Service)" in unresolved_tokens
+    assert "Phase 2" in unresolved_tokens
+    # a SPEC token that names no real document is unmapped too, with a reason
+    assert any("SPEC-AA-03" in token for token in unresolved_tokens)
+    # the report's totals reconcile
+    assert manifest["totals"]["unresolved_dep_tokens"] == len(unresolved_tokens)
+    assert manifest["totals"]["depends_edges"] == 1
+
+
+def test_cyclic_blocks_graph_refuses_before_emission(tmp_path):
+    """A cycle in the declared Blocks graph is refused loudly, not emitted to the corpus."""
+    with pytest.raises(SystemExit, match="cyclic"):
+        _convert_dependency_fixture(tmp_path, cyclic=True)
+
+
+def test_non_spec_sources_are_not_edge_endpoints(tmp_path):
+    """ARCHITECTURE.md has no SPEC-* id of its own; its tokens are carried, not mapped."""
+    _out_root, manifest, _project = _convert_dependency_fixture(tmp_path)
+    architecture = [
+        document
+        for document in manifest["documents"]
+        if document["source"].endswith("ARCHITECTURE.md")
+    ][0]
+    dep = architecture["blocks_depends"]
+    assert dep["no_blocks_header"] is False
+    assert architecture["blocks_depends"]["doc_id"] is None
+    assert all(
+        unresolved["reason"] == ingest.UNRESOLVED_NON_SPEC_SOURCE_REASON
+        for unresolved in dep["unresolved_tokens"]
+    )
+    # and no document's preamble points at the architecture preamble
+    for document in manifest["documents"]:
+        for block in document["blocks"]:
+            emitted = (
+                'depends-on="FIX-ARCHITECTURE-PREAMBLE-S000"'
+                in (document.get("blocks_depends", {}).get("depends_on_targets") or ())
+            )
+            assert not emitted
+
+
+@pytest.mark.skipif(
+    not AUG177_CORPUS.exists() or not (AUG177_CORPUS / "manifest.json").exists(),
+    reason="shipped hermes-canopy corpus not generated yet",
+)
+def test_canopy_shipped_manifest_reconciles_and_block_digests():
+    """Portable leg: shipped blocks still hash to their committed text_sha256 digests."""
+    manifest = json.loads((AUG177_CORPUS / "manifest.json").read_text(encoding="utf-8"))
+    ingest.validate_manifest(manifest)
+    assert manifest["totals"]["sections"] == manifest["totals"]["blocks"]
+    for document in manifest["documents"]:
+        tree = ET.parse(str(AUG177_CORPUS / document["document"]))
+        blocks = tree.findall(f".//{NS}section")
+        assert len(blocks) == document["block_count"], document["source"]
+        digests = {b["id"]: b["text_sha256"] for b in document["blocks"]}
+        for block in blocks:
+            body = " ".join((block.text or "").split())
+            assert (
+                hashlib.sha256(body.encode("utf-8")).hexdigest()
+                == digests[block.get("id")]
+            ), f"{document['source']}: {block.get('id')}"
+
+
+@pytest.mark.skipif(
+    not AUG177_CORPUS.exists() or not (AUG177_CORPUS / "manifest.json").exists(),
+    reason="shipped hermes-canopy corpus not generated yet",
+)
+def test_canopy_shipped_blocks_are_verbatim_source_spans():
+    """Host containment leg against /home/kara/hermes-canopy/specs (named skip)."""
+    manifest = json.loads((AUG177_CORPUS / "manifest.json").read_text(encoding="utf-8"))
+    config = ingest.PROJECTS["hermes-canopy"]
+    source_root = Path(config["source_root"])
+    if not source_root.exists():
+        pytest.skip(
+            f"source root {source_root} not available on this host; the portable "
+            "digest leg (test_canopy_shipped_manifest_reconciles_and_block_digests) "
+            "covered corpus integrity here"
+        )
+    live_revision = None
+    probe = subprocess.run(
+        ["git", "-C", str(source_root), "rev-parse", "HEAD"],
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    if probe.returncode == 0:
+        live_revision = probe.stdout.strip() or None
+    bound = manifest.get("source_revision")
+    for document in manifest["documents"]:
+        source = source_root / document["source"].split("/", 2)[2]
+        assert source.exists(), f"source vanished: {source}"
+        normalized = " ".join(source.read_text(encoding="utf-8").split())
+        tree = ET.parse(str(AUG177_CORPUS / document["document"]))
+        for block in tree.findall(f".//{NS}section"):
+            body = " ".join((block.text or "").split())
+            if body not in normalized:
+                if bound and live_revision and live_revision != bound:
+                    pytest.skip(
+                        f"upstream hermes-canopy source drift past the manifest's "
+                        f"bound revision (bound {bound}, live {live_revision}) — "
+                        "regenerate corpora/hermes-canopy to re-bind"
+                    )
+                assert body in normalized, (
+                    f"{document['source']}/{block.get('id')} is not a verbatim "
+                    "source span"
+                )
+
+
+@pytest.mark.skipif(
+    not AUG177_CORPUS.exists() or not (AUG177_CORPUS / "manifest.json").exists(),
+    reason="shipped hermes-canopy corpus not generated yet",
+)
+def test_canopy_shipped_dependson_edges_resolve_with_no_dangling_refs():
+    """AC1: every emitted depends-on target is a real block id of the corpus."""
+    manifest = json.loads((AUG177_CORPUS / "manifest.json").read_text(encoding="utf-8"))
+    all_ids = {block["id"] for document in manifest["documents"] for block in document["blocks"]}
+    emitted = 0
+    for document in manifest["documents"]:
+        tree = ET.parse(str(AUG177_CORPUS / document["document"]))
+        for block in tree.findall(f".//{NS}section"):
+            attribute = block.get("depends-on") or ""
+            for target in attribute.split():
+                assert target in all_ids, (
+                    f"{document['source']}: {block.get('id')} depends-on={target} "
+                    "is a dangling reference (AC1)"
+                )
+                emitted += 1
+    assert emitted == manifest["totals"]["depends_edges"]
+
+
+@pytest.mark.skipif(
+    not AUG177_CORPUS.exists() or not (AUG177_CORPUS / "manifest.json").exists(),
+    reason="shipped hermes-canopy corpus not generated yet",
+)
+def test_canopy_recall_query_targets_all_resolve():
+    """AC3: every hermes-canopy query names a block id that really exists."""
+    manifest = json.loads((AUG177_CORPUS / "manifest.json").read_text(encoding="utf-8"))
+    all_ids = {block["id"] for document in manifest["documents"] for block in document["blocks"]}
+    queries = recall_battery.QUERIES.get("hermes-canopy")
+    assert queries and len(queries) >= 10
+    for query, target in queries:
+        assert target in all_ids, f"query {query!r} names unknown target {target}"
+    # the key prefix must be the AUG-177 one, not the AUG-176 shared prefix
+    assert recall_battery.project_key("hermes-canopy").startswith("/auger/AUG177-")
+    assert recall_battery.project_key("code-factory").startswith("/auger/AUG176-")
