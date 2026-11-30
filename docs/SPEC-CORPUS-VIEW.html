@@ -16,12 +16,121 @@ auger's own corpus loader, so it carries exactly what the CLI reads: every docum
 block, its prose and every typed edge. It is a VIEW — the XML is the only authority.</p>
 <h2 id="measured-size">Measured size</h2>
 <ul>
-<li>documents: 3</li>
-<li>blocks: 12</li>
-<li>references: 7</li>
+<li>documents: 4</li>
+<li>blocks: 23</li>
+<li>references: 22</li>
 <li>schema version: 1.0</li>
 <li>paths: relative to the corpus root</li>
 </ul>
+<h2 id="document-spec-approval-xml"><code>spec-approval.xml</code></h2>
+<p>document id: <code>AUGER-SPEC-APPROVAL</code> · version 1.0.0</p>
+<section class="block" id="block-SPEC-APPROVAL-BIND">
+<h3>SPEC-APPROVAL-BIND · requirement · active · v1.0.0</h3>
+<ul>
+<li>source: <code>spec-approval.xml#SPEC-APPROVAL-BIND</code></li>
+<li>applies-to: <code>auger.spec.approval</code></li>
+<li>verification: <code>test</code></li>
+<li>verifies: <code>SPEC-APPROVAL-V1</code> <code>SPEC-APPROVAL-V2</code> <code>SPEC-APPROVAL-V3</code></li>
+</ul>
+<p>The approval leg binds an approved task packet to canonical board rows: a writer path runs `auger spec task-packet`, records the plan decision with `auger spec plan-approve --digest`, stamps packet id, packet digest, the generated trace marker and the ledger path onto the canonical loop row through `boardctl update --note` — never a hand-serialized JSONL edit — exports the approval-bound bind row through `auger spec task-export`, and then `auger spec judge-packet` accepts that row, because the bytes worker and judge read are the bytes that were approved. The checker that gates the recorded rows resolves the exporter&#x27;s spec-root-relative provenance (`file.xml#ID`, the source the corpus loader itself stamps) before refusing it, so the write path&#x27;s own output is committable.</p>
+</section>
+<section class="block" id="block-SPEC-APPROVAL-V1">
+<h3>SPEC-APPROVAL-V1 · verification · active · v1.0.0</h3>
+<ul>
+<li>source: <code>spec-approval.xml#SPEC-APPROVAL-V1</code></li>
+<li>applies-to: <code>auger.spec.approval</code></li>
+<li>method: <code>test</code></li>
+</ul>
+<p>Drives the writer (scripts/bind_row_approval.py) against a throwaway corpus, board and ledger, and asserts the whole bind arc: the ledger decision is recorded and read back, the canonical row&#x27;s note carries packet id, digest, the trace marker, the ledger path and the judge-packet path (with criteria and identity untouched), the bind row carries the approved packet byte for byte, judge-packet exits 0 with a packet path on stdout, the tasks.jsonl physical diff is one touched line plus one appended line, and a second run is idempotent.</p>
+</section>
+<section class="block" id="block-SPEC-APPROVAL-V2">
+<h3>SPEC-APPROVAL-V2 · verification · active · v1.0.0</h3>
+<ul>
+<li>source: <code>spec-approval.xml#SPEC-APPROVAL-V2</code></li>
+<li>applies-to: <code>auger.spec.approval</code></li>
+<li>method: <code>test</code></li>
+</ul>
+<p>Change one block after approval: `spec judge-packet` exits 2 with `stale-plan-digest`, naming the approved digest and the current one. A new ledger decision for the tampered digest is recorded and the handoff STILL refuses (`board-row-not-approved-packet`, naming the row id) — a row digest cannot be silently refreshed; the loop recovers only through a third decision bound to the restored bytes.</p>
+</section>
+<section class="block" id="block-SPEC-APPROVAL-V3">
+<h3>SPEC-APPROVAL-V3 · verification · active · v1.0.0</h3>
+<ul>
+<li>source: <code>spec-approval.xml#SPEC-APPROVAL-V3</code></li>
+<li>applies-to: <code>auger.spec.approval</code></li>
+<li>method: <code>test</code></li>
+</ul>
+<p>The staged-diff checker resolves a recorded row&#x27;s `spec=approval.xml#ID` value against the spec root the exporter loaded (the anchor must still land in that document), and still refuses a value that exists under neither the repository root nor the spec root — the exporter&#x27;s own bytes are committable, fabricated ones are not.</p>
+</section>
+<section class="block" id="block-SPEC-APPROVAL-DISPATCH">
+<h3>SPEC-APPROVAL-DISPATCH · requirement · active · v1.0.0</h3>
+<ul>
+<li>source: <code>spec-approval.xml#SPEC-APPROVAL-DISPATCH</code></li>
+<li>verification: <code>inspection</code></li>
+</ul>
+<p>A later wave owns the scheduler-dispatch surface; the approval leg writes no dispatch and starts no judge.</p>
+</section>
+<section class="block" id="block-SPEC-APPROVAL-AC1">
+<h3>SPEC-APPROVAL-AC1 · acceptance · active · v1.0.0</h3>
+<ul>
+<li>source: <code>spec-approval.xml#SPEC-APPROVAL-AC1</code></li>
+<li>applies-to: <code>auger.spec.approval</code></li>
+<li>verification: <code>test</code></li>
+<li>verifies: <code>SPEC-APPROVAL-BIND</code></li>
+</ul>
+<p>a writer path that for a spec-bearing row runs auger spec task-packet SPECSROOT --task TASKID, records the approval via auger spec plan-approve --plan PLANID --digest DIGEST --approver NAME --ledger DIR, and writes packet id, digest, trace and ledger path onto the canonical board row with boardctl update (style-preserving one-line physical diff).</p>
+</section>
+<section class="block" id="block-SPEC-APPROVAL-AC2">
+<h3>SPEC-APPROVAL-AC2 · acceptance · active · v1.0.0</h3>
+<ul>
+<li>source: <code>spec-approval.xml#SPEC-APPROVAL-AC2</code></li>
+<li>applies-to: <code>auger.spec.approval</code></li>
+<li>verification: <code>test</code></li>
+<li>verifies: <code>SPEC-APPROVAL-BIND</code></li>
+</ul>
+<p>after the write, auger spec judge-packet --plan PLANID --row ROWID --board .coding-hermes/board succeeds (exit 0, packet path on stdout) against the real board, proving the row carries what judge intake requires.</p>
+</section>
+<section class="block" id="block-SPEC-APPROVAL-AC3">
+<h3>SPEC-APPROVAL-AC3 · acceptance · active · v1.0.0</h3>
+<ul>
+<li>source: <code>spec-approval.xml#SPEC-APPROVAL-AC3</code></li>
+<li>applies-to: <code>auger.spec.approval</code></li>
+<li>verification: <code>test</code></li>
+<li>verifies: <code>SPEC-APPROVAL-BIND</code></li>
+</ul>
+<p>tamper evidence proven: change one block in the spec corpus after approval and judge-packet refuses with a typed refusal naming the offending ids; the row digest cannot be silently refreshed - a new ledger decision is required.</p>
+</section>
+<section class="block" id="block-SPEC-APPROVAL-AC4">
+<h3>SPEC-APPROVAL-AC4 · acceptance · active · v1.0.0</h3>
+<ul>
+<li>source: <code>spec-approval.xml#SPEC-APPROVAL-AC4</code></li>
+<li>applies-to: <code>auger.spec.approval</code></li>
+<li>verification: <code>test</code></li>
+<li>verifies: <code>SPEC-APPROVAL-BIND</code></li>
+</ul>
+<p>proven end-to-end on one real row in this repo with the row id, packet digest and ledger record named in the evidence.</p>
+</section>
+<section class="block" id="block-SPEC-APPROVAL-AC5">
+<h3>SPEC-APPROVAL-AC5 · acceptance · active · v1.0.0</h3>
+<ul>
+<li>source: <code>spec-approval.xml#SPEC-APPROVAL-AC5</code></li>
+<li>applies-to: <code>auger.spec.approval</code></li>
+<li>verification: <code>test</code></li>
+<li>verifies: <code>SPEC-APPROVAL-BIND</code></li>
+</ul>
+<p>no full-file re-serialization of tasks.jsonl (one removed plus one added physical line for the touched row); boardctl validate error count stays at the pre-write baseline of 0.</p>
+</section>
+<section class="block" id="block-AUG-201-APPROVAL">
+<h3>AUG-201-APPROVAL · task · active · v1.0.0</h3>
+<ul>
+<li>source: <code>spec-approval.xml#AUG-201-APPROVAL</code></li>
+<li>applies-to: <code>auger.spec.approval</code></li>
+<li>verification: <code>test</code></li>
+<li>in-scope: <code>SPEC-APPROVAL-BIND</code></li>
+<li>out-of-scope: <code>SPEC-APPROVAL-DISPATCH</code></li>
+<li>acceptance: <code>SPEC-APPROVAL-AC1</code> <code>SPEC-APPROVAL-AC2</code> <code>SPEC-APPROVAL-AC3</code> <code>SPEC-APPROVAL-AC4</code> <code>SPEC-APPROVAL-AC5</code></li>
+</ul>
+<p>Bind the approved AUG-201 task packet, its plan digest and its ledger record to the canonical board row, so worker and judge read the same bytes.</p>
+</section>
 <h2 id="document-spec-graph-xml"><code>spec-graph.xml</code></h2>
 <p>document id: <code>AUGER-SPEC-GRAPH</code> · version 1.0.0</p>
 <section class="block" id="block-SPEC-GRAPH-CORPUS">
@@ -146,6 +255,21 @@ block, its prose and every typed edge. It is a VIEW — the XML is the only auth
 <h2 id="reference-index">Reference index</h2>
 <table>
 <tr><th>from</th><th>edge</th><th>to</th></tr>
+<tr><td><code>SPEC-APPROVAL-BIND</code></td><td><code>verifies</code></td><td><code>SPEC-APPROVAL-V1</code></td></tr>
+<tr><td><code>SPEC-APPROVAL-BIND</code></td><td><code>verifies</code></td><td><code>SPEC-APPROVAL-V2</code></td></tr>
+<tr><td><code>SPEC-APPROVAL-BIND</code></td><td><code>verifies</code></td><td><code>SPEC-APPROVAL-V3</code></td></tr>
+<tr><td><code>SPEC-APPROVAL-AC1</code></td><td><code>verifies</code></td><td><code>SPEC-APPROVAL-BIND</code></td></tr>
+<tr><td><code>SPEC-APPROVAL-AC2</code></td><td><code>verifies</code></td><td><code>SPEC-APPROVAL-BIND</code></td></tr>
+<tr><td><code>SPEC-APPROVAL-AC3</code></td><td><code>verifies</code></td><td><code>SPEC-APPROVAL-BIND</code></td></tr>
+<tr><td><code>SPEC-APPROVAL-AC4</code></td><td><code>verifies</code></td><td><code>SPEC-APPROVAL-BIND</code></td></tr>
+<tr><td><code>SPEC-APPROVAL-AC5</code></td><td><code>verifies</code></td><td><code>SPEC-APPROVAL-BIND</code></td></tr>
+<tr><td><code>AUG-201-APPROVAL</code></td><td><code>in-scope</code></td><td><code>SPEC-APPROVAL-BIND</code></td></tr>
+<tr><td><code>AUG-201-APPROVAL</code></td><td><code>out-of-scope</code></td><td><code>SPEC-APPROVAL-DISPATCH</code></td></tr>
+<tr><td><code>AUG-201-APPROVAL</code></td><td><code>acceptance</code></td><td><code>SPEC-APPROVAL-AC1</code></td></tr>
+<tr><td><code>AUG-201-APPROVAL</code></td><td><code>acceptance</code></td><td><code>SPEC-APPROVAL-AC2</code></td></tr>
+<tr><td><code>AUG-201-APPROVAL</code></td><td><code>acceptance</code></td><td><code>SPEC-APPROVAL-AC3</code></td></tr>
+<tr><td><code>AUG-201-APPROVAL</code></td><td><code>acceptance</code></td><td><code>SPEC-APPROVAL-AC4</code></td></tr>
+<tr><td><code>AUG-201-APPROVAL</code></td><td><code>acceptance</code></td><td><code>SPEC-APPROVAL-AC5</code></td></tr>
 <tr><td><code>SPEC-GRAPH-CORPUS</code></td><td><code>verifies</code></td><td><code>SPEC-GRAPH-CORPUS-V1</code></td></tr>
 <tr><td><code>SPEC-GRAPH-CORPUS</code></td><td><code>verifies</code></td><td><code>SPEC-GRAPH-CORPUS-V2</code></td></tr>
 <tr><td><code>SPEC-VERBS-SELECTION</code></td><td><code>verifies</code></td><td><code>SPEC-VERBS-SELECTION-V1</code></td></tr>
