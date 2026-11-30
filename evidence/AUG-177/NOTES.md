@@ -16,3 +16,5 @@ FTS sidecar refused auto-rebuild above 5000 rows (manual rebuild run: 12,841 row
 the semantic candidate pool is a recency window of min(limit*10,1000) namespace rows, so
 blocks registered earlier than the last ~1000 sit outside every rank window. The battery
 report names the measured hit rate (8/14) and each miss cause with searchDebug numbers.
+
+AC5 note (AUG-177, 2026-11-30): the smoke leg needs the canonical DUCKBRAIN_URL=http://127.0.0.1:3000 — the brief's literal localhost spelling makes 'auger init' refuse namespace creation INSIDE smoke (isolated-substrate refusal), so smoke failed 17/21 while the pytest arm stayed green. Solo smoke re-run at the canonical URL: passed 21, failed 0 (SMOKE_RC=0). One auger-smoke-probe throwaway namespace remains undeleted while a foreign full-fleet sync push (pid 3696633) holds its 409 push lock — named residual.

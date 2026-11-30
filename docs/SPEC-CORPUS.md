@@ -2,7 +2,7 @@
 
 `specs/` used to hold only the grammar (`specs/schema/auger-spec-1.0.xsd`), so every XML document
 in the repository was a test fixture and nothing exercised the machinery `auger spec` ships. This
-directory is now the authored corpus: three documents about Auger's own XML-spec surface, written
+directory is now the authored corpus: four documents about Auger's own XML-spec surface, written
 against the same grammar a consumer would use, with every test obligation naming a tracked test in
 this repository.
 
@@ -11,9 +11,10 @@ this repository.
 | `specs/spec-graph.xml` | `AUGER-SPEC-GRAPH` | 3 | `auger.spec.load` | The corpus loader and the one-verdict rule shared by `spec validate` / `spec check`, including the XSD backstop. |
 | `specs/spec-verbs.xml` | `AUGER-SPEC-VERBS` | 4 | `auger.spec.select` | Block selection (`--id/--kind/--applies-to/--status/--version`), assembly closure, `--no-deps`, and the `empty-selector` refusal. |
 | `specs/verification.xml` | `AUGER-SPEC-OBLIGATIONS` | 5 | `auger.spec.obligation` | Where `path`/`selector` resolve (`--repo-root`, the consuming repository) and what `runner` means (a registry id, never a shell string). |
+| `specs/spec-approval.xml` | `AUGER-SPEC-APPROVAL` | 11 | `auger.spec.approval` | The approval leg of the spec-to-build loop (AUG-201): the writer path that binds an approved packet to canonical rows, its tamper refusals, and the one `<task>` block (with its mirrored acceptance criteria) that an approval is bound to. |
 
-Twelve blocks in total: 4 requirements, 1 acceptance, 7 verifications. Block ids are stable and
-never renumbered; `kind` always equals the element name.
+Twenty-three blocks in total: 6 requirements, 6 acceptance, 10 verifications, 1 task. Block ids
+are stable and never renumbered; `kind` always equals the element name.
 
 ## Validating and reading it
 
@@ -22,7 +23,7 @@ dependency, so a host without it refuses with `xsd-processor-missing` instead of
 
 ```bash
 python auger.py spec validate specs
-# spec: 3 document(s), 12 block(s), 7 reference(s) ok
+# spec: 4 document(s), 23 block(s), 22 reference(s) ok
 
 python auger.py spec check specs
 # {"nodes": ["SPEC-GRAPH-CORPUS", ...], "status": "valid"}
