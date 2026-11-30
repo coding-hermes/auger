@@ -16,11 +16,111 @@ these files hold no hand-written claim.
 
 ## Measured size
 
-- documents: 3
-- blocks: 12
-- references: 7
+- documents: 4
+- blocks: 23
+- references: 22
 - schema version: 1.0
 - paths: relative to the corpus root
+
+## `spec-approval.xml`
+
+document id: `AUGER-SPEC-APPROVAL` · version 1.0.0
+
+### SPEC-APPROVAL-BIND · requirement · active · v1.0.0
+
+- source: `spec-approval.xml#SPEC-APPROVAL-BIND`
+- applies-to: `auger.spec.approval`
+- verification: `test`
+- verifies: `SPEC-APPROVAL-V1` `SPEC-APPROVAL-V2` `SPEC-APPROVAL-V3`
+
+The approval leg binds an approved task packet to canonical board rows: a writer path runs `auger spec task-packet`, records the plan decision with `auger spec plan-approve --digest`, stamps packet id, packet digest, the generated trace marker and the ledger path onto the canonical loop row through `boardctl update --note` — never a hand-serialized JSONL edit — exports the approval-bound bind row through `auger spec task-export`, and then `auger spec judge-packet` accepts that row, because the bytes worker and judge read are the bytes that were approved. The checker that gates the recorded rows resolves the exporter's spec-root-relative provenance (`file.xml#ID`, the source the corpus loader itself stamps) before refusing it, so the write path's own output is committable.
+
+### SPEC-APPROVAL-V1 · verification · active · v1.0.0
+
+- source: `spec-approval.xml#SPEC-APPROVAL-V1`
+- applies-to: `auger.spec.approval`
+- method: `test`
+
+Drives the writer (scripts/bind_row_approval.py) against a throwaway corpus, board and ledger, and asserts the whole bind arc: the ledger decision is recorded and read back, the canonical row's note carries packet id, digest, the trace marker, the ledger path and the judge-packet path (with criteria and identity untouched), the bind row carries the approved packet byte for byte, judge-packet exits 0 with a packet path on stdout, the tasks.jsonl physical diff is one touched line plus one appended line, and a second run is idempotent.
+
+### SPEC-APPROVAL-V2 · verification · active · v1.0.0
+
+- source: `spec-approval.xml#SPEC-APPROVAL-V2`
+- applies-to: `auger.spec.approval`
+- method: `test`
+
+Change one block after approval: `spec judge-packet` exits 2 with `stale-plan-digest`, naming the approved digest and the current one. A new ledger decision for the tampered digest is recorded and the handoff STILL refuses (`board-row-not-approved-packet`, naming the row id) — a row digest cannot be silently refreshed; the loop recovers only through a third decision bound to the restored bytes.
+
+### SPEC-APPROVAL-V3 · verification · active · v1.0.0
+
+- source: `spec-approval.xml#SPEC-APPROVAL-V3`
+- applies-to: `auger.spec.approval`
+- method: `test`
+
+The staged-diff checker resolves a recorded row's `spec=approval.xml#ID` value against the spec root the exporter loaded (the anchor must still land in that document), and still refuses a value that exists under neither the repository root nor the spec root — the exporter's own bytes are committable, fabricated ones are not.
+
+### SPEC-APPROVAL-DISPATCH · requirement · active · v1.0.0
+
+- source: `spec-approval.xml#SPEC-APPROVAL-DISPATCH`
+- verification: `inspection`
+
+A later wave owns the scheduler-dispatch surface; the approval leg writes no dispatch and starts no judge.
+
+### SPEC-APPROVAL-AC1 · acceptance · active · v1.0.0
+
+- source: `spec-approval.xml#SPEC-APPROVAL-AC1`
+- applies-to: `auger.spec.approval`
+- verification: `test`
+- verifies: `SPEC-APPROVAL-BIND`
+
+a writer path that for a spec-bearing row runs auger spec task-packet SPECSROOT --task TASKID, records the approval via auger spec plan-approve --plan PLANID --digest DIGEST --approver NAME --ledger DIR, and writes packet id, digest, trace and ledger path onto the canonical board row with boardctl update (style-preserving one-line physical diff).
+
+### SPEC-APPROVAL-AC2 · acceptance · active · v1.0.0
+
+- source: `spec-approval.xml#SPEC-APPROVAL-AC2`
+- applies-to: `auger.spec.approval`
+- verification: `test`
+- verifies: `SPEC-APPROVAL-BIND`
+
+after the write, auger spec judge-packet --plan PLANID --row ROWID --board .coding-hermes/board succeeds (exit 0, packet path on stdout) against the real board, proving the row carries what judge intake requires.
+
+### SPEC-APPROVAL-AC3 · acceptance · active · v1.0.0
+
+- source: `spec-approval.xml#SPEC-APPROVAL-AC3`
+- applies-to: `auger.spec.approval`
+- verification: `test`
+- verifies: `SPEC-APPROVAL-BIND`
+
+tamper evidence proven: change one block in the spec corpus after approval and judge-packet refuses with a typed refusal naming the offending ids; the row digest cannot be silently refreshed - a new ledger decision is required.
+
+### SPEC-APPROVAL-AC4 · acceptance · active · v1.0.0
+
+- source: `spec-approval.xml#SPEC-APPROVAL-AC4`
+- applies-to: `auger.spec.approval`
+- verification: `test`
+- verifies: `SPEC-APPROVAL-BIND`
+
+proven end-to-end on one real row in this repo with the row id, packet digest and ledger record named in the evidence.
+
+### SPEC-APPROVAL-AC5 · acceptance · active · v1.0.0
+
+- source: `spec-approval.xml#SPEC-APPROVAL-AC5`
+- applies-to: `auger.spec.approval`
+- verification: `test`
+- verifies: `SPEC-APPROVAL-BIND`
+
+no full-file re-serialization of tasks.jsonl (one removed plus one added physical line for the touched row); boardctl validate error count stays at the pre-write baseline of 0.
+
+### AUG-201-APPROVAL · task · active · v1.0.0
+
+- source: `spec-approval.xml#AUG-201-APPROVAL`
+- applies-to: `auger.spec.approval`
+- verification: `test`
+- in-scope: `SPEC-APPROVAL-BIND`
+- out-of-scope: `SPEC-APPROVAL-DISPATCH`
+- acceptance: `SPEC-APPROVAL-AC1` `SPEC-APPROVAL-AC2` `SPEC-APPROVAL-AC3` `SPEC-APPROVAL-AC4` `SPEC-APPROVAL-AC5`
+
+Bind the approved AUG-201 task packet, its plan digest and its ledger record to the canonical board row, so worker and judge read the same bytes.
 
 ## `spec-graph.xml`
 
@@ -141,6 +241,21 @@ Asserts a resolved obligation's runner is the argv list `[sys.executable, "-m", 
 
 | from | edge | to |
 | --- | --- | --- |
+| `SPEC-APPROVAL-BIND` | `verifies` | `SPEC-APPROVAL-V1` |
+| `SPEC-APPROVAL-BIND` | `verifies` | `SPEC-APPROVAL-V2` |
+| `SPEC-APPROVAL-BIND` | `verifies` | `SPEC-APPROVAL-V3` |
+| `SPEC-APPROVAL-AC1` | `verifies` | `SPEC-APPROVAL-BIND` |
+| `SPEC-APPROVAL-AC2` | `verifies` | `SPEC-APPROVAL-BIND` |
+| `SPEC-APPROVAL-AC3` | `verifies` | `SPEC-APPROVAL-BIND` |
+| `SPEC-APPROVAL-AC4` | `verifies` | `SPEC-APPROVAL-BIND` |
+| `SPEC-APPROVAL-AC5` | `verifies` | `SPEC-APPROVAL-BIND` |
+| `AUG-201-APPROVAL` | `in-scope` | `SPEC-APPROVAL-BIND` |
+| `AUG-201-APPROVAL` | `out-of-scope` | `SPEC-APPROVAL-DISPATCH` |
+| `AUG-201-APPROVAL` | `acceptance` | `SPEC-APPROVAL-AC1` |
+| `AUG-201-APPROVAL` | `acceptance` | `SPEC-APPROVAL-AC2` |
+| `AUG-201-APPROVAL` | `acceptance` | `SPEC-APPROVAL-AC3` |
+| `AUG-201-APPROVAL` | `acceptance` | `SPEC-APPROVAL-AC4` |
+| `AUG-201-APPROVAL` | `acceptance` | `SPEC-APPROVAL-AC5` |
 | `SPEC-GRAPH-CORPUS` | `verifies` | `SPEC-GRAPH-CORPUS-V1` |
 | `SPEC-GRAPH-CORPUS` | `verifies` | `SPEC-GRAPH-CORPUS-V2` |
 | `SPEC-VERBS-SELECTION` | `verifies` | `SPEC-VERBS-SELECTION-V1` |

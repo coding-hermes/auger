@@ -1,0 +1,117 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  The approval leg of the spec-to-build loop (AUG-201).
+
+  Authored corpus (AUG-136). Every block below describes code that auger.py actually runs, and
+  every verification block names a tracked test in this repository. The <task> block is the
+  board row's own scope, authored in XML so the approved task-packet bytes — not the row's
+  prose — are what an approval binds, a worker exports, and a judge resolves. Signed off by
+  `auger spec validate specs` and `auger spec check specs`.
+
+  The acceptance criteria below mirror board row AUG-201's criteria verbatim (each criterion's
+  id prefix carries the SC-APPROVAL- id; the text is the row's, minus the prefix). Re-stamping
+  the row's criteria from the approved packet is the binding: export, approve, record, judge
+  must all quote the same bytes, or the digest refuses.
+-->
+<spec xmlns="urn:auger:spec:1" id="AUGER-SPEC-APPROVAL" version="1.0.0" schema-version="1.0">
+
+  <requirement id="SPEC-APPROVAL-BIND" kind="requirement" status="active" version="1.0.0"
+               applies-to="auger.spec.approval" verification="test"
+               verifies="SPEC-APPROVAL-V1 SPEC-APPROVAL-V2 SPEC-APPROVAL-V3">
+    The approval leg binds an approved task packet to canonical board rows: a writer path runs
+    `auger spec task-packet`, records the plan decision with `auger spec plan-approve --digest`,
+    stamps packet id, packet digest, the generated trace marker and the ledger path onto the
+    canonical loop row through `boardctl update --note` — never a hand-serialized JSONL edit —
+    exports the approval-bound bind row through `auger spec task-export`, and then `auger spec
+    judge-packet` accepts that row, because the bytes worker and judge read are the bytes that
+    were approved. The checker that gates the recorded rows resolves the exporter's
+    spec-root-relative provenance (`file.xml#ID`, the source the corpus loader itself stamps)
+    before refusing it, so the write path's own output is committable.
+  </requirement>
+
+  <verification id="SPEC-APPROVAL-V1" kind="verification" status="active" version="1.0.0"
+                applies-to="auger.spec.approval" method="test" type="test" runner="pytest"
+                path="tests/test_row_approval_binding.py"
+                selector="test_align_writer_binds_approved_packet_and_judge_packet_succeeds">
+    Drives the writer (scripts/bind_row_approval.py) against a throwaway corpus, board and
+    ledger, and asserts the whole bind arc: the ledger decision is recorded and read back, the
+    canonical row's note carries packet id, digest, the trace marker, the ledger path and the
+    judge-packet path (with criteria and identity untouched), the bind row carries the approved
+    packet byte for byte, judge-packet exits 0 with a packet path on stdout, the tasks.jsonl
+    physical diff is one touched line plus one appended line, and a second run is idempotent.
+  </verification>
+
+  <verification id="SPEC-APPROVAL-V2" kind="verification" status="active" version="1.0.0"
+                applies-to="auger.spec.approval" method="test" type="test" runner="pytest"
+                path="tests/test_row_approval_binding.py"
+                selector="test_tampered_corpus_refuses_judge_packet_and_cannot_be_silently_refreshed">
+    Change one block after approval: `spec judge-packet` exits 2 with `stale-plan-digest`,
+    naming the approved digest and the current one. A new ledger decision for the tampered
+    digest is recorded and the handoff STILL refuses (`board-row-not-approved-packet`, naming
+    the row id) — a row digest cannot be silently refreshed; the loop recovers only through a
+    third decision bound to the restored bytes.
+  </verification>
+
+  <verification id="SPEC-APPROVAL-V3" kind="verification" status="active" version="1.0.0"
+                applies-to="auger.spec.approval" method="test" type="test" runner="pytest"
+                path="tests/test_row_approval_binding.py"
+                selector="test_the_checker_resolves_a_marker_exported_from_the_spec_root">
+    The staged-diff checker resolves a recorded row's `spec=approval.xml#ID` value against the
+    spec root the exporter loaded (the anchor must still land in that document), and still
+    refuses a value that exists under neither the repository root nor the spec root — the
+    exporter's own bytes are committable, fabricated ones are not.
+  </verification>
+
+  <requirement id="SPEC-APPROVAL-DISPATCH" kind="requirement" status="active" version="1.0.0"
+               verification="inspection">
+    A later wave owns the scheduler-dispatch surface; the approval leg writes no dispatch and
+    starts no judge.
+  </requirement>
+
+  <acceptance id="SPEC-APPROVAL-AC1" kind="acceptance" status="active" version="1.0.0"
+              applies-to="auger.spec.approval" verification="test" verifies="SPEC-APPROVAL-BIND">
+    a writer path that for a spec-bearing row runs auger spec task-packet SPECSROOT --task
+    TASKID, records the approval via auger spec plan-approve --plan PLANID --digest DIGEST
+    --approver NAME --ledger DIR, and writes packet id, digest, trace and ledger path onto the
+    canonical board row with boardctl update (style-preserving one-line physical diff).
+  </acceptance>
+
+  <acceptance id="SPEC-APPROVAL-AC2" kind="acceptance" status="active" version="1.0.0"
+              applies-to="auger.spec.approval" verification="test" verifies="SPEC-APPROVAL-BIND">
+    after the write, auger spec judge-packet --plan PLANID --row ROWID --board
+    .coding-hermes/board succeeds (exit 0, packet path on stdout) against the real board,
+    proving the row carries what judge intake requires.
+  </acceptance>
+
+  <acceptance id="SPEC-APPROVAL-AC3" kind="acceptance" status="active" version="1.0.0"
+              applies-to="auger.spec.approval" verification="test" verifies="SPEC-APPROVAL-BIND">
+    tamper evidence proven: change one block in the spec corpus after approval and judge-packet
+    refuses with a typed refusal naming the offending ids; the row digest cannot be silently
+    refreshed - a new ledger decision is required.
+  </acceptance>
+
+  <acceptance id="SPEC-APPROVAL-AC4" kind="acceptance" status="active" version="1.0.0"
+              applies-to="auger.spec.approval" verification="test" verifies="SPEC-APPROVAL-BIND">
+    proven end-to-end on one real row in this repo with the row id, packet digest and ledger
+    record named in the evidence.
+  </acceptance>
+
+  <acceptance id="SPEC-APPROVAL-AC5" kind="acceptance" status="active" version="1.0.0"
+              applies-to="auger.spec.approval" verification="test" verifies="SPEC-APPROVAL-BIND">
+    no full-file re-serialization of tasks.jsonl (one removed plus one added physical line for
+    the touched row); boardctl validate error count stays at the pre-write baseline of 0.
+  </acceptance>
+
+  <task id="AUG-201-APPROVAL" kind="task" status="active" version="1.0.0"
+        applies-to="auger.spec.approval" verification="test"
+        plan="AUG-201-PLAN" plan-version="1.0.0"
+        in-scope="SPEC-APPROVAL-BIND"
+        acceptance="SPEC-APPROVAL-AC1 SPEC-APPROVAL-AC2 SPEC-APPROVAL-AC3 SPEC-APPROVAL-AC4 SPEC-APPROVAL-AC5"
+        out-of-scope="SPEC-APPROVAL-DISPATCH">
+    Bind the approved AUG-201 task packet, its plan digest and its ledger record to the
+    canonical board row, so worker and judge read the same bytes.
+    <exclusion ref="SPEC-APPROVAL-DISPATCH"
+               reason="the scheduler dispatch seam is a later wave's scope"/>
+  </task>
+
+</spec>

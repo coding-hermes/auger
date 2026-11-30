@@ -12285,35 +12285,64 @@ def _spec_check_anchor_matches(text: str, anchor: str) -> bool:
     return re.search(rf"\b{re.escape(anchor)}\b", text) is not None
 
 
-def _spec_check_resolve_spec(value, blocks_by_id: dict, repo_root: Path) -> tuple:
+def _spec_check_resolve_spec(
+    value, blocks_by_id: dict, repo_root: Path, spec_root=None
+) -> tuple:
     """Resolve one `spec=` value: (block id or None, refusal reason or '').
 
     Three shapes are accepted, and each has to LAND somewhere: a block id in this corpus, a
     repository path that exists, or a `path#anchor` whose anchor resolves inside that document.
+
+    AUG-201 adds the shape the approval leg actually RECORDED: a canonical board row (and its
+    recording note) carries a marker the exporter generated from the corpus it exported, whose
+    `file.xml#ID` pointers are SPEC-ROOT-relative by construction (`spec task-export` loads the
+    corpus through the spec root, so the row's source is `<spec-root-relative-file>#<block>`).
+    Holding those recorded bytes to the repository root alone refuses the write path's own
+    output — so a `path#anchor` or bare path value that is not a repository path falls through
+    to the spec root before being refused. The anchor must still land inside the real document,
+    and a value that exists under NEITHER root is still refused with the repository-root wording
+    single-root callers already grade on.
     """
     if value in blocks_by_id:
         return value, ""
+    roots = [repo_root]
+    if spec_root is not None:
+        candidate = Path(spec_root)
+        if candidate.resolve() != repo_root.resolve() and candidate not in roots:
+            roots.append(candidate)
     if "#" in value:
         relative, _, anchor = value.partition("#")
-        target = (repo_root / relative).resolve()
-        if not target.is_relative_to(repo_root):
-            return None, f"{value}: resolves outside the repository root"
-        if not target.is_file():
-            return None, f"{value}: {relative} does not exist in this repository"
-        try:
-            text = target.read_text(encoding="utf-8", errors="replace")
-        except OSError as exc:
-            return (
-                None,
-                f"{value}: {relative} could not be read ({exc.strerror or exc})",
-            )
-        if not _spec_check_anchor_matches(text, anchor):
-            return None, f"{value}: {relative} carries no heading or token {anchor!r}"
-        return None, ""
-    if "/" in value or "." in value:
-        target = (repo_root / value).resolve()
-        if target.is_relative_to(repo_root) and target.is_file():
+        misses: list = []
+        for index, base in enumerate(roots):
+            target = (base / relative).resolve()
+            if not target.is_relative_to(base.resolve()):
+                return None, f"{value}: resolves outside the repository root"
+            if not target.is_file():
+                misses.append(
+                    f"{value}: {relative} does not exist in this repository"
+                    if index == 0
+                    else f"{value}: {relative} does not exist under {base}"
+                )
+                continue
+            try:
+                text = target.read_text(encoding="utf-8", errors="replace")
+            except OSError as exc:
+                return (
+                    None,
+                    f"{value}: {relative} could not be read ({exc.strerror or exc})",
+                )
+            if not _spec_check_anchor_matches(text, anchor):
+                return (
+                    None,
+                    f"{value}: {relative} carries no heading or token {anchor!r}",
+                )
             return None, ""
+        return None, misses[0]
+    if "/" in value or "." in value:
+        for base in roots:
+            target = (base / value).resolve()
+            if target.is_relative_to(base.resolve()) and target.is_file():
+                return None, ""
         return None, f"{value}: no such path in this repository"
     return (
         None,
@@ -12667,7 +12696,12 @@ def align_staged_change(
             value = value.strip()
             if not value or SPEC_TRACE_NONE_RE.match(value):
                 continue
-            block_id, reason = _spec_check_resolve_spec(value, blocks_by_id, repo_root)
+            # AUG-201: the corpus root this diff's markers were exported from — the spec is
+            # resolved there too before being refused, because a canonical row's recorded
+            # `file.xml#ID` source is spec-root-relative by construction.
+            block_id, reason = _spec_check_resolve_spec(
+                value, blocks_by_id, repo_root, spec_root=root
+            )
             if reason:
                 add(
                     "trace-spec-unresolved",
