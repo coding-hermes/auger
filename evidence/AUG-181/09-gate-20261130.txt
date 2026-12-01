@@ -48,3 +48,33 @@ were running their own full suites on this host, so that leg sat in
 actually executed (its tests arm reports `tests (full)`), and the blocked attempt was
 killed rather than left to burn the arm budget — recorded here so the red is not
 mistaken for a code failure.
+
+Run 2 — LANDING RUN, guard log .gitreins/logs/guard-20261201T014622.074754Z.log
+(commit 6d26eb9 was created by this run)
+
+  test_mode: full
+  test_targets: all (full mode)
+  overall: PASS
+  guards: 4 (0 failed, 0 skipped)
+
+  [PASS] secrets         passed=true  exit_code=n/a  wall=0.2s
+  [PASS] lint            passed=true  exit_code=0    wall=0.1s
+  [PASS] tests (full)    passed=true  exit_code=0    wall=312.1s
+  [PASS] spec_alignment  passed=true  exit_code=0    wall=0.3s
+
+  All checks passed!
+
+  pytest arm:                737 passed, 216 skipped in 156.81s
+  AUG-130 skipped-arm policy: PASS
+  live 15-assertion leg:     passed 21, failed 0  (teardown skipped: DELETE returned HTTP 409)
+  LIVE ARMS: ran 2; skipped 0
+  GATE PASS
+
+The 216 skips all carry the same loud, named reason — `AUGER_BLOCKED_BY: full-fleet sync
+push pid 2612312; live arm skipped` — the suite's cross-process substrate lock was held
+by another process on this host, so per-test live arms skipped with a reason instead of
+silently degrading; the gate's own independent live leg still ran 2 arms and 21
+assertions. The teardown HTTP 409 is the substrate refusing a namespace DELETE: the gate
+records it as a note, not a failure, and it is pre-existing behaviour unrelated to recall
+registration.
+
