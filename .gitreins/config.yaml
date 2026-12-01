@@ -19,7 +19,16 @@ guards:
   # 2 at the preflight); supplying it here keeps that refusal intact while
   # giving the tier-1 launcher the local DuckBrain it needs. Changing the URL
   # later is a one-line edit in this file, never a weakening of the gate.
-  test_command: DUCKBRAIN_URL=http://127.0.0.1:3000 bash tests/gate.sh
+  # AUG-202: the Auger task-packet adapter needs exactly one pytest argv in
+  # this value — it splits on && / ; / || and appends the packet test target to
+  # the single pytest segment (engine/auger_packet.py:_pytest_harness_argv).
+  # The bare gate is not a pytest argv, so the packet stage refused with
+  # `guards:test_command:pytest` (run 8cfc6358). The trailing segment is a REAL
+  # pytest run scoped to the approval-binding test file: tier-1 stays the gate
+  # (~6s more), the packet stage gets its harness, and each packet test still
+  # runs its own node id here. Do not delete the segment without giving the
+  # adapter another pytest argv.
+  test_command: DUCKBRAIN_URL=http://127.0.0.1:3000 bash tests/gate.sh && env DUCKBRAIN_URL=http://127.0.0.1:3000 .venv/bin/python -m pytest -q -x tests/test_row_approval_binding.py
   # measured 2026-09-25 (AUG-077 commit attempts): 3x consecutive timeouts at
   # 1800s with pytest at ~72% (143/198, zero failures, secrets+lint clean) —
   # the suite grew past the 09-22 measurement (810s) on a box whose fleet load

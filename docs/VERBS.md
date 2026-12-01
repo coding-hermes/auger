@@ -798,7 +798,9 @@ carries the board's acceptance criteria VERBATIM. Every refusal in the loop is t
 
 A runnable corpus that walks this whole chain is documented (and validated as part of this
 repository) at `docs/spec-example/` — [docs/SPEC-CORPUS.md](SPEC-CORPUS.md) § *The spec-to-build
-loop* works through it command by command.
+loop* works through it command by command. The CLOSEOUT leg that runs the judge against the
+packet is scripted: [docs/spec-to-build-closeout.md](spec-to-build-closeout.md) (AUG-202)
+chains emit → parity → judge → row record through `scripts/judge_packet_closeout.py`.
 
 `--repo-root DIR` is the repository a corpus' `path`/`migration`/`fixture` values are relative
 to (AUG-127), and it must be a git work tree's top level. It defaults to
