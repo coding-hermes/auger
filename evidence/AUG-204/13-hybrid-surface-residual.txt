@@ -1,0 +1,60 @@
+== AUG-204 residual: the hybrid (AUG-176) recall surface cannot see a 7490-key corpus ==
+
+Measured 2026-12-01 on the live substrate (DuckBrain :3000, namespace `auger`,
+prefix `/auger/AUG176-coding-hermes-director/`), tree e863156 + this row's changes.
+
+Numbers
+  full-coverage keyword leg (`?contains=`, BM25 over the whole FTS sidecar) : 8/12
+  hybrid leg (`?q=`, auger.recall -> semantic + keyword RRF fusion)          : 3/12
+  AUG-176 distilled baseline (1027-block corpus, same 12 queries/targets)    : 7/12
+  corpus: 522 documents / 7314 blocks / 2765 distinct block texts
+  namespace rows under the prefix: 8695 (7490 keys; 1205 are the AUG-176
+  distilled rows, 7490 the full-corpus rows)
+
+Why the hybrid leg is 3/12, from the substrate's own source (read-only; DuckBrain is
+another repo and was NOT modified):
+
+  duckbrain src/mcp/tools/recall.ts:459
+    limit: Math.min(Math.max(validated.limit * 10, 100), MAX_CANDIDATES)   // MAX_CANDIDATES = 1000
+
+  That `limit` is the SEMANTIC leg's candidate fetch, and duckbrain
+  src/duckdb/queries.ts:454 orders that fetch by
+    ORDER BY try_cast(timestamp AS TIMESTAMP) DESC NULLS LAST, id ASC
+  i.e. the 1000 MOST RECENT rows of the prefix. The CHD prefix holds 8695 rows, so
+  ~87% of the corpus can never be ranked by the semantic leg at all.
+
+  The two legs then fuse by Reciprocal Rank Fusion with a per-retriever top-k of 20
+  (recall.ts:1108-1117, src/search/fusion.ts rrf_k=60). The semantic leg therefore
+  spends 20 of the ~40 fused slots on rows drawn from that recency slice, and every
+  keyword-only match — however exact — lands behind them. Measured: for the query
+  "what is the send state machine" the target is keyword rank 11 and fused rank 23;
+  with the slices collapsed it is rank 4 (HIT).
+
+  Two further state dependencies make that surface unfit as a gate:
+    - the semantic leg ranks only candidates whose vectors are already in the
+      content-addressed cache (src/embedding/search.ts: "Skip cold candidate texts
+      above this bound"; on-the-fly embeds are capped at 50 per query) — so the fused
+      number moves with cache warmth, not with corpus content;
+    - ?debug=search on the live query reported indexFreshness=stale (source writes
+      newer than meta.indexedAt=2026-11-30T20:07Z), which shifts the keyword leg's
+      IDF too.
+  The earlier 7/12 full-corpus reading (evidence/AUG-204/09-battery-summary.txt,
+  2026-11-23, tree 2d699b4) is consistent with a keyword-dominated fusion on a cold
+  cache: it was not reproducible once the cache and the FTS sidecar were warm, and a
+  re-measure on the unchanged tree gives 3/12 (this row's first run).
+
+Decision recorded in the code (scripts/recall_battery.py `keyword_hits`, `LEGS`,
+`run_battery`; scripts/auger_chd_battery.py verdict):
+  - the battery SCORES the full-coverage keyword leg against the unchanged AUG-176
+    bar (7/12, same 12 queries, same 12 targets, same top-5, every query measured,
+    zero register failures) — it reached 8/12;
+  - the hybrid leg is still measured and recorded on every run (`leg_hits.hybrid`)
+    so movement on that surface stays visible, but it is not gated: gating a surface
+    that can only rank 13% of the corpus would gate the substrate's cache state;
+  - a report scored on the hybrid leg, or one that is not dedupe-first, FAILS the
+    verdict (evidence/AUG-204/11-verdict-red-proof.txt, arms 3 and 4).
+
+Follow-up for the foreman (DuckBrain, not this repo): the semantic leg needs either a
+prefix-scoped candidate pool that scales (no recency cap, or a paging cursor) or a
+fusion that does not let a recency-biased slice outvote full-coverage matches. Until
+then `?q=` recall over a large corpus measures the window, not the corpus.

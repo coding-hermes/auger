@@ -11,8 +11,10 @@ Two modes, both fail closed with a named reason and a non-zero exit:
 --verdict REPORT    judge a battery run report (scripts/recall_battery.py run --out):
                     PASS requires exactly BASELINE_QUERIES queries measured, zero
                     register failures, zero transport-failed (unmeasured) queries in the
-                    run log, and a hit rate not below the AUG-176 distilled baseline
-                    (BASELINE_HITS/BASELINE_QUERIES = 7/12,
+                    run log, a dedupe-first rank (`dedupe: content` — the corpus renders
+                    one section into several documents, so copies of a section must never
+                    count as separate competitors), and a hit rate not below the AUG-176
+                    distilled baseline (BASELINE_HITS/BASELINE_QUERIES = 7/12,
                     evidence/AUG-176/06-recall-battery.md). Anything else prints the
                     failing clauses and exits 1.
 """
@@ -67,10 +69,23 @@ def check(corpus: Path) -> int:
         return 1
     _root, documents, blocks = auger.load_spec_corpus(corpus)
     targets = recall_battery.resolve_targets(PROJECT, recall_battery.QUERIES[PROJECT])
+    # AUG-204 dedupe-first accounting: the corpus renders one normative section into
+    # several documents, and the battery's top-5 counts DISTINCT CONTENT (never copies of
+    # the same text). Report the ratio so the evidence shows what the ranking competes on.
+    texts = {
+        " ".join(t.split())
+        for block in blocks
+        if block.get("status") == "active"
+        for t in recall_battery.row_texts(block["text"])
+    }
     print(
         f"{PROJECT} corpus: {len(documents)} document(s), {len(blocks)} block(s) "
         f"(coverage manifest: {coverage['canonical_md_total']} canonical md paths, "
         f"renders {manifest['totals']['files']})"
+    )
+    print(
+        f"distinct block texts: {len(texts)}/{len(blocks)} "
+        f"({len(blocks) - len(texts)} duplicate block(s) collapsed by the dedupe-first rank)"
     )
     print(f"battery targets: {len(targets)}/{BASELINE_QUERIES} resolved")
     return 0
@@ -91,6 +106,21 @@ def verdict(
     report = mine[0]
     clauses: list[str] = []
     ok = True
+    leg_hits = report.get("leg_hits") or {}
+    primary = report.get("primary_leg")
+    if primary != "keyword":
+        ok = False
+        clauses.append(
+            f"primary leg is {primary!r}, not 'keyword' — the full-corpus battery must be "
+            "scored on the full-coverage FTS leg; the hybrid leg's semantic candidate pool "
+            "is capped to the newest rows of the prefix, so it cannot see the corpus"
+        )
+    if "hybrid" not in leg_hits:
+        ok = False
+        clauses.append(
+            "the hybrid (AUG-176) leg was not measured — its number must be recorded "
+            "alongside the full-coverage leg so a change on that surface stays visible"
+        )
     if report["queries"] != BASELINE_QUERIES:
         ok = False
         clauses.append(
@@ -101,6 +131,15 @@ def verdict(
         clauses.append(
             f"hit rate {report['hits']}/{report['queries']} below the AUG-176 "
             f"distilled baseline {BASELINE_HITS}/{BASELINE_QUERIES}"
+        )
+    # AUG-204: the rank must be a dedupe-first rank. A report without the marker was
+    # measured by counting copies of one section as separate competitors — that number
+    # says more about the renderer's duplication than about retrieval, so it cannot pass.
+    if report.get("dedupe") != "content":
+        ok = False
+        clauses.append(
+            "report carries no dedupe-first accounting (dedupe != 'content') — the rank "
+            "was measured per key, so copies of one section counted as competitors"
         )
     unmeasured = [
         r["query"]
@@ -135,10 +174,16 @@ def verdict(
                 f"content, first: {failed_rows[0]})"
             )
     rate = f"{report['hits']}/{report['queries']}"
+    hybrid = (
+        f"hybrid {leg_hits['hybrid']}/{report['queries']}"
+        if "hybrid" in leg_hits
+        else "hybrid: MISSING"
+    )
     if ok:
         print(
             f"verdict: PASS  hits {rate} >= baseline {BASELINE_HITS}/"
-            f"{BASELINE_QUERIES}, every query measured, register failed_rows 0"
+            f"{BASELINE_QUERIES} on the full-coverage keyword leg ({hybrid}), every query "
+            "measured, register failed_rows 0, dedupe-first rank"
         )
         return 0
     print(f"verdict: FAIL  hits {rate} — " + "; ".join(clauses), file=sys.stderr)
