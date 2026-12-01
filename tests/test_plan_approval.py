@@ -1212,6 +1212,125 @@ def test_plan_approve_records_a_nonempty_iso_timestamp_by_default(
     assert explicit[-1]["digest"] == record["digest"]
 
 
+# ---------------------------------------------------------------- AUG-218: the go runner seam
+GO_PLAN = "GO-PLAN"
+GO_TASK = "GO-TASK-1"
+
+
+def _go_seam_repo(base: Path, *, runner: str) -> tuple[Path, Path]:
+    """A throwaway git repo: a tracked example_test.go plus a one-task plan corpus naming it.
+
+    The corpus lives INSIDE the repo (specs/), so `spec check --repo-root` and the plan verbs
+    aim at the same corpus; example_test.go is staged (tracked) but never committed, which is
+    all the `git ls-files` trackedness rule needs.
+    """
+    repo = base / "repo"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    (repo / "example_test.go").write_text(
+        'package example\nimport "testing"\nfunc TestPresent(t *testing.T) {}\n',
+        encoding="utf-8",
+    )
+    subprocess.run(["git", "-C", str(repo), "add", "example_test.go"], check=True)
+    root = repo / "specs"
+    root.mkdir()
+    (root / "go-seam.xml").write_text(
+        '<spec xmlns="urn:auger:spec:1" id="GO-SEAM" version="1.0.0" schema-version="1.0">\n'
+        '  <requirement id="GO-REQ-1" kind="requirement" status="active" version="1.0.0"\n'
+        '               applies-to="auger.go.seam" verification="test" verifies="GO-VER-1">\n'
+        "    The Go obligation flows through the plan path unrewritten.\n"
+        "  </requirement>\n"
+        '  <verification id="GO-VER-1" kind="verification" status="active" version="1.0.0"\n'
+        '                applies-to="auger.go.seam" method="test" type="test"'
+        f' runner="{runner}"\n'
+        '                path="example_test.go" selector="TestPresent"\n'
+        '                assertions="the named selector passes" />\n'
+        '  <acceptance id="GO-AC-1" kind="acceptance" status="active" version="1.0.0"\n'
+        '              applies-to="auger.go.seam" verification="test" verifies="GO-REQ-1">\n'
+        "    The exported packet preserves runner=go.\n"
+        "  </acceptance>\n"
+        '  <requirement id="GO-REQ-9" kind="requirement" status="active" version="1.0.0"\n'
+        '               verification="inspection">\n'
+        "    A later wave owns the go harness itself.\n"
+        "  </requirement>\n"
+        f'  <task id="{GO_TASK}" kind="task" status="active" version="1.0.0"\n'
+        '        applies-to="auger.go.seam" verification="test"\n'
+        f'        plan="{GO_PLAN}" plan-version="1.0.0"\n'
+        '        in-scope="GO-REQ-1" acceptance="GO-AC-1" out-of-scope="GO-REQ-9">\n'
+        "    Export the go obligation as one canonical row.\n"
+        '    <exclusion ref="GO-REQ-9" reason="owned by the go harness wave"/>\n'
+        "  </task>\n"
+        "</spec>\n",
+        encoding="utf-8",
+    )
+    return repo, root
+
+
+def test_a_go_runner_obligation_flows_through_draft_and_export(tmp_path: Path) -> None:
+    """AUG-218 AC1/AC2: what `spec check` accepts, plan-draft/plan-export must accept too.
+
+    RED-CONTROL recorded before the fix: the draft half refused this exact corpus with
+    `unsupported-test-runner` while `spec check` answered valid — a corpus the validator
+    registered was a plan the plan path refused. The seam contract is that a spec-check-valid
+    go obligation drafts AND exports, and that the emitted packet test ref PRESERVES
+    runner=go: the packet never rewrites the runner to pytest at emission.
+    """
+    repo, specs = _go_seam_repo(tmp_path, runner="go")
+
+    # The seam's precondition: the validator half accepts the corpus...
+    code, out, err = run_spec("check", str(specs), "--repo-root", str(repo))
+    assert code == 0, f"spec check refused its own go corpus: {err}"
+    assert '"status": "valid"' in out, out
+
+    # ...so the plan half must accept it too (auger.py's unsupported-test-runner site).
+    code, out, err = run_spec("plan-draft", str(specs), "--plan", GO_PLAN)
+    assert code == 0, f"plan-draft refused a spec-check-valid go obligation: {err}"
+    plan = json.loads(out)
+    entry = plan["tasks"][0]
+    assert entry["task"] == GO_TASK, plan["tasks"]
+    assert entry["evidence"][0]["runner"] == "go", entry["evidence"]
+    assert entry["test_refs"][0]["runner"] == "go", entry["test_refs"]
+
+    # AC2: the approved plan exports, carrying the go runner it was approved with.
+    boardctl_or_skip()
+    board = make_board(tmp_path)
+    ledger = tmp_path / "ledger"
+    ledger.mkdir()
+    approve(specs, ledger, plan["digest"], plan=GO_PLAN)
+    code, out, err = export(specs, board, ledger, plan=GO_PLAN)
+    assert code == 0, f"an approved go plan did not export: {err}"
+    result = json.loads(out)
+    assert result["status"] == "exported", result
+    assert [row["task"] for row in result["rows"]] == [GO_TASK], result["rows"]
+    row = board_row(board, GO_TASK)
+    canonical = json.dumps(
+        entry["packet"], sort_keys=True, separators=(",", ":"), ensure_ascii=False
+    )
+    # The approved packet rode to the board byte-for-byte. Runner preservation is proved on
+    # the plan entry above (evidence/test_refs) and at the judge-packet seam in
+    # tests/test_task_packet.py — the row's embedded packet is the task packet, which names
+    # scope and acceptance, not runners.
+    assert canonical in row["reasoning"], row["reasoning"]
+
+
+def test_an_unregistered_runner_still_refuses_at_check_and_draft(
+    tmp_path: Path,
+) -> None:
+    """AUG-218 (refusal half): the plan seam widens to SPEC_RUNNERS, not to everything.
+
+    `deno` is registered nowhere: `spec check` refuses it as invalid-test-ref (the validator
+    half's own vocabulary) and plan-draft refuses it as unsupported-test-runner — the plan
+    path must stay exactly as strong as the check it mirrors.
+    """
+    repo, specs = _go_seam_repo(tmp_path, runner="deno")
+    code, out, err = run_spec("check", str(specs), "--repo-root", str(repo))
+    assert code == 2, (code, out, err)
+    assert "invalid-test-ref" in err, err
+    code, out, err = run_spec("plan-draft", str(specs), "--plan", GO_PLAN)
+    assert code == 2, (code, out, err)
+    assert "unsupported-test-runner" in err and "deno" in err, err
+
+
 # ---------------------------------------------------------------- the gate arm
 def test_gate_arm_runs_these_files() -> None:
     """This proof file must be in tests/gate.sh's pytest arm, or it is never executed."""
