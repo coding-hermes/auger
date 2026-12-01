@@ -343,7 +343,17 @@ def run_judge(request: dict) -> dict:
     llm = LLMClient()
     # GuardManager loads the judged repo's own guard config from disk; None (the shape the
     # consumer's own tests drive) keeps this driver free of per-surface config plumbing.
-    judge = engine_judge.Judge(llm, repo_root, guard_config=None, scope="staged")
+    # A packet closeout's graded change set IS its tracked obligations (the adapter runs
+    # them itself), so the guard defaults to the same scoped behaviour `judge --ephemeral`
+    # documents instead of re-running the repo's whole gate on top of the packet tests;
+    # pass grade_full_tree=true in the request to restore the whole-tree guard.
+    judge = engine_judge.Judge(
+        llm,
+        repo_root,
+        guard_config=None,
+        scope="staged",
+        grade_full_tree=bool(request.get("grade_full_tree", False)),
+    )
 
     captured: dict[str, str] = {}
 
@@ -430,7 +440,25 @@ def _dispatch_judge(request: dict, args: argparse.Namespace) -> dict:
             "verdict_path": None,
             "passed": None,
         }
-    return dict(json.loads((done.stdout or "{}").splitlines()[-1]))
+    # The engine narrates on the same stdout the response closes; the LAST JSON value on
+    # that stream is this driver's record. Parse from the deepest line-start brace.
+    lines = done.stdout.splitlines()
+    for start in range(len(lines) - 1, -1, -1):
+        if lines[start].lstrip() != "{":
+            continue
+        try:
+            payload, _end = json.JSONDecoder().raw_decode("\n".join(lines[start:]))
+            if isinstance(payload, dict) and "task_id" in payload:
+                return dict(payload)
+        except json.JSONDecodeError:
+            continue
+    return {
+        "error": f"the judge leg printed no parseable response: {done.stdout[-800:]}",
+        "run_id": None,
+        "run_dir": None,
+        "verdict_path": None,
+        "passed": None,
+    }
 
 
 # ---------------------------------------------------------------- step 4: record
@@ -511,7 +539,7 @@ def closeout(args: argparse.Namespace) -> dict:
             "packet_path": str(packet_path),
             "row": args.row,
             "title": args.title,
-            "repo_root": str(args.repo_root or Path.cwd()),
+            "repo_root": str(args.judge_repo_root or args.repo_root or Path.cwd()),
             "gitreins_root": args.gitreins_root,
             "worker_summary": args.worker_summary,
             "digest": record["packet_digest"],
@@ -542,6 +570,13 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--ledger", help="the plan approval ledger directory")
     parser.add_argument(
         "--repo-root", help="the repository root the packet's test paths resolve in"
+    )
+    parser.add_argument(
+        "--judge-repo-root",
+        help=(
+            "a DIFFERENT repository the judge grades in (defaults to --repo-root); used when "
+            "the packet harness is wired in a scratch worktree of the same repo"
+        ),
     )
     parser.add_argument("--auger", help="path to auger.py (default: this repo's)")
     parser.add_argument(
