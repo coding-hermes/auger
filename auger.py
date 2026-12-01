@@ -12977,6 +12977,274 @@ def _spec_align_dispatch(a):
     return 1 if payload["status"] == "fail" else 0
 
 
+# ----------------------------- selection-time CHD alignment (AUG-203) ----------------------
+
+#: The -p target the selection-time alignment answers on: the governing CHD spec corpus's
+#: project, the same one the dispatch enrichment names (AUG-200, scripts/
+#: dispatch_spec_enrich.py). The foreman's selection question is about THAT corpus's decisions,
+#: never about whatever happens to sit in the namespace.
+SELECTION_ALIGN_DEFAULT_PROJECT = "P-CHD-SPEC-SYSTEM"
+#: The recall depth the verdict is computed from — the same `--limit 5` the stamped
+#: `spec_query.recall_limit` default carries.
+SELECTION_ALIGN_DEFAULT_LIMIT = 5
+
+#: The align/misalign threshold, calibrated per retrieval tier (AUG-092). The threshold is
+#: NOT applied to the substrate's fused score: on a hybrid retrieval that score is rank-derived
+#: (Reciprocal Rank Fusion, DuckBrain src/search/fusion.ts RETR-002 — 0.5 = "ranked first by one
+#: retriever", 1.0 = "by both", a smooth 61/(60+rank) cascade on a semantic-only run), which
+#: measures agreement between retrievers, NOT similarity, and cannot separate a CHD subject from
+#: an unrelated one (the recorded calibration shows the misaligned class scoring ABOVE the aligned
+#: class on it). The verdict applies the threshold to the one similarity auger owns in code —
+#: `auger._lexical_cosine` (AUG-063), the local term-frequency cosine between the row's subject
+#: text and each retrieved decision's OWN content, read off the same real `recall` hits the
+#: verdict is computed from. Calibrated on the live substrate from the recorded run in
+#: evidence/AUG-203/calibration.json (six known-aligned CHD subjects: tops 0.0828-0.3025; four
+#: deliberately-misaligned subjects: tops 0.0000-0.0588); 0.07 sits between the classes with
+#: margin on both sides. A retrieval tier other than the calibrated one refuses `unknown`: the
+#: tier names WHO ranked the hits, and a hit set ranked by a path whose provenance was never
+#: measured is a refusal, not a compare.
+SELECTION_ALIGN_THRESHOLDS: dict = {"semantic": 0.07}
+
+
+def _selection_unknown(
+    row_id: str, subject: str, tier, threshold, reason: str
+) -> tuple:
+    """The fail-closed payload (AUG-203): verdict unknown, rc 2, the reason named."""
+    payload = {
+        "row": row_id,
+        "subject": subject,
+        "verdict": "unknown",
+        "top_decision_ids": [],
+        "scores": [],
+        "tier": tier,
+        "threshold": threshold,
+        "reason": reason,
+    }
+    return payload, 2
+
+
+def selection_alignment(
+    row_id: str,
+    subject: str,
+    tier: str | None,
+    hits,
+    supersession_of=None,
+) -> tuple:
+    """The pure selection-time verdict: (payload, exit_code) for one row + subject (AUG-203).
+
+    The ONLY inputs are the row id, the subject text the caller pasted, the retrieval tier the
+    substrate /health attributed, and the recall hits the real surface returned — nothing here
+    invents context, fetches a corpus, or asks any retrieval: the hits ARE the question's
+    answer, the decision ids are read back FROM the hits' own keys, and a supersession map
+    (when the caller supplies one) only ever REMOVES a governing id.
+
+    Verdict classes and nothing else:
+
+      align    the best non-superseded DECISION score is at or above the tier's calibrated
+               threshold ("at or above": the calibrated minimum of the aligned class)
+      misalign the best score is below it
+      unknown  a typed refusal, exit 2 (AUG-075, fail-closed — a dispatch consumer must treat
+               rc != 0 as "do not dispatch"): a blank row id or subject, a tier whose hit-set
+               provenance was never calibrated (the ask is REFUSED before scores are trusted),
+               an empty retrieval, a hit set in which nothing is an active decision, or every
+               matching decision superseded. An `unknown` tier (the /health could not be read)
+               decides nothing.
+
+    Exit codes: 0 align, 1 misalign (a DECIDED, surfaceable refusal of the subject — the
+    foreman records the verdict and the ids and dispatches only with an explicit override on
+    the row), 2 typed refusal.
+
+    SCORES (the `scores` field): the per-hit lexical similarity between the subject and each
+    hit's OWN content — `auger._lexical_cosine` (AUG-063), the term-frequency cosine computed
+    in code. The retrieval surface's own `score` field is NOT carried here and NOT compared:
+    on a hybrid retrieval it is a normalized RRF rank score, a retriever-agreement value whose
+    semantic-only cascade can rank a nonsense subject's rows ABOVE an aligned subject's rows —
+    the exact incomparable-numbers trap AUG-092 exists for. The similarity is what the
+    threshold applies to, so a replay of the same `recall` over the same namespace reproduces
+    the verdict exactly.
+    """
+    subject = (subject or "").strip()
+    row_id = (row_id or "").strip()
+    threshold = SELECTION_ALIGN_THRESHOLDS.get(tier) if tier is not None else None
+
+    if not row_id or not subject:
+        return _selection_unknown(
+            row_id,
+            subject,
+            tier,
+            None,
+            "blank input — the command takes a concrete row id and a non-empty subject "
+            "text; nothing else can be asked of the corpus",
+        )
+    if threshold is None:
+        # The scores are refused BEFORE any compare: a tier whose hit ranking was produced
+        # by a path outside this calibration (lexical-only, or an unattributable /health)
+        # cannot be judged by a number measured on the calibrated path (AUG-092's trap, one
+        # tier at a time).
+        return _selection_unknown(
+            row_id,
+            subject,
+            tier,
+            None,
+            f"retrieval tier {tier} has no calibrated threshold "
+            f"(calibrated tiers: {', '.join(sorted(SELECTION_ALIGN_THRESHOLDS))}) — refuse, "
+            "never compare across scales",
+        )
+
+    raw = list(hits) if isinstance(hits, list) else []
+    if not raw:
+        # AUG-075's other half, on the gating consumer: an empty store answer is a real,
+        # honest read — and here a real empty is a REFUSAL, not an alignment. The dispatch
+        # gate cannot tell "no decisions" from "the subject cannot be judged" without the
+        # verdict, so the empty answer is surfaced as unknown and the foreman overrides or
+        # stops; nothing is auto-approved on it.
+        return _selection_unknown(
+            row_id,
+            subject,
+            tier,
+            threshold,
+            "empty retrieval — the store answered, no decision matched the subject",
+        )
+
+    rows: list = []
+    for hit in raw:
+        if not isinstance(hit, dict):
+            continue
+        kind, did = embedding_hit_kind(str(hit.get("key") or ""))
+        if kind != "decision" or not did:
+            continue
+        if supersession_of is not None:
+            superseded, _successor = supersession_of(did)
+            if superseded:
+                continue
+        # The similarity is computed against the hit's OWN content — the text the governing
+        # decision actually carries — never against an invented context. A hit with no
+        # content measures 0.0 and shows up as the zero score it honestly is.
+        similarity = _lexical_cosine(subject, str(hit.get("content") or ""))
+        rows.append((did, float(similarity)))
+
+    if not rows:
+        return _selection_unknown(
+            row_id,
+            subject,
+            tier,
+            threshold,
+            "no active decision matched — every hit is a non-decision row (a seed or "
+            "memory) or a superseded decision, so nothing governs this subject",
+        )
+
+    rows.sort(key=lambda ds: (-ds[1], ds[0]))
+    best = rows[0][1]
+    verdict = "align" if best >= threshold else "misalign"
+    payload = {
+        "row": row_id,
+        "subject": subject,
+        "verdict": verdict,
+        "top_decision_ids": [did for did, _score in rows],
+        "scores": [round(score, 4) for _did, score in rows],
+        "tier": tier,
+        "threshold": threshold,
+    }
+    return payload, (0 if verdict == "align" else 1)
+
+
+def cmd_spec_align_selection(a):
+    """`auger spec align-selection` — the foreman's ONE question before dispatch (AUG-203).
+
+    "Does this row's subject align with the governing CHD spec corpus?" is answered ONLY by
+    the real retrieval surface — the same `auger recall -p <project>` read the dispatch
+    enrichment (AUG-200) runs, over the row's OWN concrete subject text — and by nothing
+    else: no second scorer, no invented context, no whole-corpus dump. The answer is ONE
+    machine-readable JSON line on stdout:
+
+        {"row": ..., "subject": ..., "verdict": "align"|"misalign"|"unknown",
+         "top_decision_ids": [...], "scores": [...], "tier": ..., "threshold": ...}
+
+    (`verdict: "unknown"` adds `reason`.) `scores` are the per-hit lexical similarity
+    (auger's own AUG-063 term-frequency cosine) between the subject and each retrieved
+    decision's content; the substrate's fused retrieval score is rank-based, not a
+    similarity, and is deliberately not compared (see selection_alignment in this module).
+    The foreman's dispatch plane records the verdict and the governing decision ids in the
+    tick evidence; dispatch proceeds only when the verdict is aligned, or when an explicit
+    override is recorded on the row (AUG-075 doctrine: a refusal, including a substrate
+    failure, is never auto-approved).
+    """
+    row_id = (a.row or "").strip()
+    subject = (a.subject or "").strip()
+    project = a.project_id or SELECTION_ALIGN_DEFAULT_PROJECT
+
+    def emit(payload) -> None:
+        sys.stdout.write(json.dumps(payload, sort_keys=True, ensure_ascii=False) + "\n")
+        sys.stdout.flush()
+
+    if not row_id or not subject:
+        payload, rc = _selection_unknown(
+            row_id,
+            subject,
+            None,
+            None,
+            "blank input — the command takes a concrete row id and a non-empty subject "
+            "text; nothing else can be asked of the corpus",
+        )
+        emit(payload)
+        return rc
+
+    tier = retrieval_tier()
+    try:
+        hits = recall(a.namespace, subject, a.limit, project_id=project)
+    except SubstrateError as exc:
+        # AUG-075, fail-closed: the store could not be ASKED, and that is never an
+        # alignment. The substrate's own words ride in the reason so the tick evidence
+        # names what died; the typed refusal is dispatch NOT auto-approved.
+        payload, rc = _selection_unknown(
+            row_id,
+            subject,
+            tier,
+            None,
+            f"substrate unavailable — cannot recall: {exc.code if exc.code else exc}",
+        )
+        emit(payload)
+        return rc
+
+    if tier not in SELECTION_ALIGN_THRESHOLDS:
+        # An unattributable or non-semantic tier calibrates nothing: a score on an
+        # unmeasured scale must not be judged against a semantic-scale threshold
+        # (AUG-092). The retrieval already happened (so a DEAD substrate above surfaced
+        # its own AUG-075 refusal first); the scores it returned are refused unread.
+        payload, rc = _selection_unknown(
+            row_id,
+            subject,
+            tier,
+            None,
+            f"retrieval tier {tier} has no calibrated threshold "
+            f"(calibrated tiers: {', '.join(sorted(SELECTION_ALIGN_THRESHOLDS))}) — refuse, "
+            "never compare across scales",
+        )
+        emit(payload)
+        return rc
+
+    marks: dict = {}
+    for hit in hits or []:
+        did = (
+            embedding_hit_kind(str(hit.get("key") or ""))[1]
+            if isinstance(hit, dict)
+            else ""
+        )
+        if did and did not in marks:
+            try:
+                marks[did] = supersession_for(a.namespace, did)
+            except Exception:
+                # A supersession table that cannot answer decorates, never gates: an
+                # unmarked decision is treated as active and named as governing.
+                marks[did] = (False, "")
+
+    payload, rc = selection_alignment(
+        row_id, subject, tier, hits, lambda did: marks.get(did, (False, ""))
+    )
+    emit(payload)
+    return rc
+
+
 def cmd_spec(a):
     """`auger spec validate|list|assemble` — the XML spec authoring surface (AUG-118)."""
     # AUG-167: `--as-of` is a SELECTION-verb flag. The corpus is read as it existed at
@@ -14378,6 +14646,17 @@ def main(argv=None):
     s = sub.add_parser("recall", help="semantic search over the namespace")
     s.add_argument("query")
     s.add_argument("--limit", type=int, default=5)
+    # AUG-203: `-p` here as well as on the top level, so the row-attached shape
+    # `auger.py recall -p PROJECT "<subject>"` parses (and routes to cmd_recall as
+    # project_id). `SUPPRESS` is load-bearing: without it the subparser's default would
+    # stomp the top-level `-p` value whenever it is given BEFORE the subcommand.
+    s.add_argument(
+        "--project-id",
+        "-p",
+        dest="project_id",
+        default=argparse.SUPPRESS,
+        help="project key prefix to constrain the search (the same `-p` the other verbs take)",
+    )
     s.set_defaults(fn=cmd_recall)
 
     s = sub.add_parser(
@@ -14676,6 +14955,61 @@ def main(argv=None):
     _add_spec_repo_root(aln)
     _add_spec_checker_flags(aln)
     aln.set_defaults(fn=cmd_spec_align)
+
+    sel = spec_sub.add_parser(
+        "align-selection",
+        help="the selection-time CHD alignment the foreman runs BEFORE dispatch (AUG-203): "
+        "one Recall-grade read of the row's subject and ONE JSON verdict line",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        description=(
+            'Answer "does this row\'s subject align with the governing CHD spec corpus?" by\n'
+            "running ONLY the real retrieval surface — the same `auger recall -p <project>`\n"
+            "read the dispatch enrichment (AUG-200) runs, over the row's OWN concrete\n"
+            "subject text — and emitting ONE machine-readable JSON line on stdout:\n\n"
+            '  {"row": …, "subject": …, "verdict": "align"|"misalign"|"unknown",\n'
+            '   "top_decision_ids": [...], "scores": [...], "tier": …, "threshold": …}\n\n'
+            '(`verdict: "unknown"` adds `reason`.) The verdict compares the best\n'
+            "non-superseded decision's lexical similarity (auger's own AUG-063 cosine of\n"
+            "the subject against the hit's content) with the tier's calibrated threshold\n"
+            "(docs/SPEC-CORPUS.md § The selection-time alignment, AUG-203), never invents\n"
+            "context, and never dumps the corpus. It is the foreman's work-selection gate,\n"
+            "not a diff checker: `auger spec align` grades a change, this grades a subject."
+        ),
+        epilog=(
+            "exit codes:\n"
+            "  0  verdict align\n"
+            "  1  verdict misalign — a DECIDED, surfaceable refusal of the subject; dispatch\n"
+            "     proceeds only with an explicit override recorded on the row\n"
+            "  2  verdict unknown — a typed refusal (blank input, a tier with no calibrated\n"
+            "     threshold, an empty retrieval, every hit superseded or a non-decision row,\n"
+            "     or the substrate unreadable, AUG-075 fail-closed); dispatch is NEVER\n"
+            "     auto-approved on it\n"
+        ),
+    )
+    sel.add_argument(
+        "--row",
+        required=True,
+        help="the board row id the foreman is selecting (recorded verbatim in the verdict)",
+    )
+    sel.add_argument(
+        "--subject",
+        required=True,
+        help="the row's concrete subject text — at filing, the stamped spec_query recall text",
+    )
+    sel.add_argument(
+        "--project-id",
+        "-p",
+        default=SELECTION_ALIGN_DEFAULT_PROJECT,
+        help="the auger project whose decisions govern (default "
+        f"{SELECTION_ALIGN_DEFAULT_PROJECT}, the governing CHD spec corpus)",
+    )
+    sel.add_argument(
+        "--limit",
+        type=int,
+        default=SELECTION_ALIGN_DEFAULT_LIMIT,
+        help=f"recall depth (default {SELECTION_ALIGN_DEFAULT_LIMIT})",
+    )
+    sel.set_defaults(fn=cmd_spec_align_selection)
 
     tpk = spec_sub.add_parser(
         "task-packet",

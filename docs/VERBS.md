@@ -423,7 +423,11 @@ than a raw transport dict, so a batch is never reported off a store that could n
 
 Semantic search over everything the namespace has embedded.
 
-**Arguments:** `query` (positional), `--limit` (default 5).
+**Arguments:** `query` (positional), `--limit` (default 5), `--project-id/-p` (optional) —
+the `-p` is accepted both BEFORE the subcommand (the value every other verb shares) and
+AFTER it (the row-attached shape `auger.py recall -p PROJECT "<subject>"`, AUG-203);
+when given it constrains the search to one project's `/auger/<project>/` key prefix
+before ranking, via the same `project_id` argument the AUG-200 enrichment reads.
 
 **Writes:** nothing. One GET against the memory store.
 
@@ -715,6 +719,26 @@ so nobody can approve, export or hand off a plan they are not looking at, and th
 carries the board's acceptance criteria VERBATIM. Every refusal in the loop is typed
 (`spec error (<code>)` on stderr, exit 2, nothing written) and names the offending ids.
 
+- `auger spec align-selection --row ROW --subject "SUBJECT TEXT" [--project-id P-CHD-SPEC-SYSTEM]
+  [--limit 5]` — the foreman's SELECTION-time alignment, ONE question before dispatch (AUG-203):
+  "does this row's subject align with the governing CHD spec corpus?" It runs ONLY the real
+  retrieval surface (`auger recall -p <project>` at `--limit`, over the row's concrete subject
+  text) — no second scorer, no invented context, no corpus dump — and emits ONE machine-readable
+  JSON line (`row`, `subject`, `verdict` = `align|misalign|unknown`, `top_decision_ids`,
+  `scores`, `tier`, `threshold`; `verdict: "unknown"` adds `reason`). The verdict compares the
+  best non-superseded decision's LEXICAL SIMILARITY (auger's own AUG-063 term-frequency cosine
+  of the subject against each hit's content) with the calibrated threshold (0.07, from the
+  recorded run in `evidence/AUG-203/calibration.json`); the substrate's fused score is rank-based
+  RRF, not a similarity, and is deliberately not compared. Exit 0 align, 1 misalign (a DECIDED,
+  surfaceable refusal — dispatch only with an explicit override recorded on the row), 2 typed
+  refusal `unknown` (blank input, a tier outside the calibration, an EMPTY retrieval, every hit
+  superseded, or the substrate unreadable — AUG-075 fail-closed; dispatch is never
+  auto-approved). The full threshold derivation is docs/SPEC-CORPUS.md § The selection-time
+  alignment. Example:
+
+  ```
+  auger spec align-selection --row AUG-200 --subject "task packet approval judge leg"
+  ```
 - `auger spec task-packet ROOT --task ID` — one authored `<task>` block's exact scope packet:
   stable identity, lifecycle and verification method, the in-scope blocks, the acceptance
   criteria, and the excluded blocks WITH the reason each was excluded. The packet is
