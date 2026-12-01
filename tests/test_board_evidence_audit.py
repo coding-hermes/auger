@@ -18,7 +18,12 @@ belonging to a different row, 160 named nothing, and one row wore the fabricated
   an unaccounted foreign citation refuses . test_an_unaccounted_foreign_citation_is_refused
   a self-declared label is a defect ....... test_a_self_declared_run_label_is_a_defect
   a missing board is a typed refusal ...... test_a_missing_board_is_a_typed_refusal
-  the COMMITTED board audits green ........ test_the_committed_board_audits_clean
+  a complete row citing a FAILING verdict fails
+                                          ... test_a_complete_row_citing_a_failed_verdict_fails_closed
+  an OPEN row with a failing verdict is reported, not fatal
+                                          ... test_an_open_row_with_a_failing_verdict_is_reported_not_fatal
+  the tracked board's grade matches its bindings
+                                          ... test_the_committed_board_audit_grade_matches_its_bindings
   every binding resolves to its own task .. test_every_bound_row_resolves_to_its_own_task
   no fabricated label survives on the board  test_no_complete_row_carries_a_fabricated_label
   the gate arm runs this file ............. test_gate_arm_runs_this_file
@@ -101,6 +106,79 @@ def test_a_board_with_no_evidence_bindings_fails(tmp_path: Path) -> None:
         "complete_rows=2 bound=0 unresolvable=0 missing=2"
     ), result.stdout
     assert "RESULT: FAIL" in result.stdout
+
+
+def test_a_complete_row_citing_a_failed_verdict_fails_closed(tmp_path: Path) -> None:
+    """AUG-182: a complete row bound to a ``passed=false`` verdict is a DEFECT, not a pass.
+
+    Pre-fix the audit REPORTED ``bound_failed_verdict`` and then printed ``RESULT: OK`` and
+    exited 0, so a complete row stood on a failing verdict. Now: exit 1, ``RESULT: FAIL``,
+    the offending id named in text (``FAILVERDICT``) and in ``--json``
+    (``.bound_failed_verdict``), and a PASSING citation on the same board stays clean.
+    """
+    board, _ = write_fixture(
+        tmp_path,
+        [
+            row("AUG-001", evidence_run_id="aaaaaaaa"),
+            row("AUG-002", evidence_run_id="bbbbbbbb"),
+        ],
+        {
+            ("2026-09-22", "aaaaaaaa"): {"task_id": "AUG-001", "passed": False},
+            ("2026-09-23", "bbbbbbbb"): {"task_id": "AUG-002", "passed": True},
+        },
+    )
+    result = run_audit(board)
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert canonical_line(result.stdout) == (
+        "complete_rows=2 bound=2 unresolvable=0 missing=0"
+    ), result.stdout
+    assert "FAILVERDICT AUG-001 aaaaaaaa" in result.stdout, result.stdout
+    assert "RESULT: FAIL" in result.stdout
+    assert "AUG-002" not in (
+        [
+            line.split()[1]
+            for line in result.stdout.splitlines()
+            if line.startswith("FAILVERDICT")
+        ]
+    ), result.stdout
+
+    payload = json.loads(run_audit(board, "--json").stdout)
+    assert payload["ok"] is False, payload
+    assert payload["bound_failed_verdict"] == ["AUG-001"], payload
+    affected = [d for d in payload["decisions"] if d["row"] == "AUG-001"]
+    assert affected and affected[0]["state"] == "bound", payload["decisions"]
+    assert affected[0]["run_id"] == "aaaaaaaa", payload["decisions"]
+
+
+def test_an_open_row_with_a_failing_verdict_is_reported_not_fatal(
+    tmp_path: Path,
+) -> None:
+    """AUG-182 lesser class kept honest: an OPEN row's failing verdict is REPORTED, never fatal.
+
+    Only a COMPLETE row bound to a failing verdict is a closure defect. A row that is still
+    open keeps its finding visible (``open_failed_verdict`` / ``OPENFAIL``) without failing
+    the audit, and does NOT appear in ``.bound_failed_verdict``.
+    """
+    board, _ = write_fixture(
+        tmp_path,
+        [
+            row("AUG-001", status="pending", evidence_run_id="aaaaaaaa"),
+            row("AUG-002", evidence_run_id="bbbbbbbb"),
+        ],
+        {
+            ("2026-09-22", "aaaaaaaa"): {"task_id": "AUG-001", "passed": False},
+            ("2026-09-23", "bbbbbbbb"): {"task_id": "AUG-002", "passed": True},
+        },
+    )
+    text = run_audit(board)
+    assert text.returncode == 0, text.stdout + text.stderr
+    assert "OPENFAIL AUG-001" in text.stdout, text.stdout
+    assert "RESULT: OK" in text.stdout
+
+    payload = json.loads(run_audit(board, "--json").stdout)
+    assert payload["ok"] is True, payload
+    assert payload["open_failed_verdict"] == ["AUG-001"], payload
+    assert payload["bound_failed_verdict"] == [], payload
 
 
 def test_a_legacy_prose_citation_binds_or_fails(tmp_path: Path) -> None:
@@ -330,15 +408,54 @@ def verdict_index() -> dict[str, dict]:
     return index
 
 
-def test_the_committed_board_audits_clean() -> None:
-    result = run_audit(BOARD)
-    assert result.returncode == 0, result.stdout + result.stderr
-    line = canonical_line(result.stdout)
-    counters = dict(part.split("=") for part in line.split())
-    assert counters["unresolvable"] == "0", line
-    assert counters["missing"] == "0", line
-    assert int(counters["bound"]) > 0, line
-    assert "RESULT: OK" in result.stdout
+def test_the_committed_board_audit_grade_matches_its_bindings() -> None:
+    """The tracked board's verdict must AGREE with a hand re-resolution of its bindings.
+
+    AUG-182 made ``status=complete`` + failing-verdict-citation a fail-closed defect, so the
+    tracked board currently grades FAIL (30 such rows were measured at the wave base b16a496;
+    the foreman re-judges them in main). This test is green in BOTH states — before and after
+    that batch — because it asserts the INVARIANT, not a snapshot:
+
+      * ``ok`` is true exactly when the board carries neither the AUG-182 class nor the
+        original unresolvable/missing/label defects;
+      * the exit code mirrors ``ok`` (0 when true, 1 when false, never 2 on a present board);
+      * every id ``.bound_failed_verdict`` names is REAL — it re-resolves to a verdict
+        artifact belonging to the row's own task whose ``passed`` field is false (the audit
+        cannot grade itself).
+    """
+    result = run_audit(BOARD, "--json")
+    assert result.returncode in (0, 1), result.stdout + result.stderr
+    payload = json.loads(result.stdout)
+    counters = {key: payload[key] for key in ("bound", "unresolvable", "missing")}
+    assert counters["unresolvable"] == 0, result.stdout
+    assert counters["missing"] == 0, result.stdout
+    assert counters["bound"] > 0, result.stdout
+
+    invariant = (
+        payload["unresolvable"] == 0
+        and payload["missing"] == 0
+        and not payload["label_defects"]
+        and not payload["bound_failed_verdict"]
+    )
+    assert payload["ok"] is invariant, payload
+    assert result.returncode == (0 if payload["ok"] else 1), result.stdout
+
+    index = verdict_index()
+    for row_id, decision in (
+        (d["row"], d)
+        for d in payload["decisions"]
+        if d["row"] in set(payload["bound_failed_verdict"])
+    ):
+        assert decision["state"] == "bound" and decision["run_id"], decision
+        verdict = index.get(decision["run_id"])
+        assert verdict is not None, f"{row_id} cites unknown run {decision['run_id']}"
+        data = json.loads(verdict["path"].read_text(encoding="utf-8"))
+        assert data.get("task_id") == row_id, (row_id, data.get("task_id"))
+        assert data.get("passed") is False, (
+            row_id,
+            decision["run_id"],
+            data.get("passed"),
+        )
 
 
 def binding_defects(board: Path, history: Path) -> list[str]:

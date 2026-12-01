@@ -1,0 +1,53 @@
+Pre-fix RED-proof for AUG-182 AC3.
+
+Subject: tests/test_board_evidence_audit.py::test_a_complete_row_citing_a_failed_verdict_fails_closed
+Script under test: `git show 1b54668:scripts/audit_board_evidence.py` (the pre-fix revision,
+copied to /tmp/pre-fix-audit.py; the test module copy at /tmp/aug182-redproof/ points its
+SCRIPT constant there and everything else is byte-identical to the committed test).
+The same test PASSES against the fixed script (19 passed in the committed file).
+
+The pre-fix audit REPORTED the class (`bound_failed_verdict=1`) and still ended
+`RESULT: OK` with exit 0 — "assert 0 == 1" is the failure below, which is the exact
+hole this task closes.
+
+===============================================================================
+F                                                                        [100%]
+=================================== FAILURES ===================================
+___________ test_a_complete_row_citing_a_failed_verdict_fails_closed ___________
+
+tmp_path = PosixPath('/mnt/ssd/tmp/pytest-of-kara/pytest-9031/test_a_complete_row_citing_a_f0')
+
+    def test_a_complete_row_citing_a_failed_verdict_fails_closed(tmp_path: Path) -> None:
+        """AUG-182: a complete row bound to a ``passed=false`` verdict is a DEFECT, not a pass.
+    
+        Pre-fix the audit REPORTED ``bound_failed_verdict`` and then printed ``RESULT: OK`` and
+        exited 0, so a complete row stood on a failing verdict. Now: exit 1, ``RESULT: FAIL``,
+        the offending id named in text (``FAILVERDICT``) and in ``--json``
+        (``.bound_failed_verdict``), and a PASSING citation on the same board stays clean.
+        """
+        board, _ = write_fixture(
+            tmp_path,
+            [
+                row("AUG-001", evidence_run_id="aaaaaaaa"),
+                row("AUG-002", evidence_run_id="bbbbbbbb"),
+            ],
+            {
+                ("2026-09-22", "aaaaaaaa"): {"task_id": "AUG-001", "passed": False},
+                ("2026-09-23", "bbbbbbbb"): {"task_id": "AUG-002", "passed": True},
+            },
+        )
+        result = run_audit(board)
+>       assert result.returncode == 1, result.stdout + result.stderr
+E       AssertionError: complete_rows=2 bound=2 unresolvable=0 missing=0
+E         none_reason=0 sum=bound+none_reason+unresolvable=2 complete_rows=2
+E         rows=2 verdicts=2 earliest_artifact=2026-09-22
+E         bound_failed_verdict=1 bound_legacy_citation=0 label_defects=0
+E         RESULT: OK
+E         
+E       assert 0 == 1
+E        +  where 0 = CompletedProcess(args=['/home/kara/worktrees/auger-AUG-182/.venv/bin/python', '/tmp/pre-fix-audit.py', '--board', '/mn...earliest_artifact=2026-09-22\nbound_failed_verdict=1 bound_legacy_citation=0 label_defects=0\nRESULT: OK\n', stderr='').returncode
+
+/tmp/aug182-redproof/test_redproof_copy.py:131: AssertionError
+=========================== short test summary info ============================
+FAILED ../../../../tmp/aug182-redproof/test_redproof_copy.py::test_a_complete_row_citing_a_failed_verdict_fails_closed
+1 failed in 0.28s

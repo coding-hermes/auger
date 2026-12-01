@@ -32,6 +32,16 @@ construction and ``missing`` counts rows that say nothing:
 Refusal codes (``audit error (<code>)`` on stderr, exit 2 — the same error contract the ``auger
 spec`` verbs use): ``board-missing``, ``board-malformed``, ``history-missing``, ``no-complete-rows``.
 
+AUG-182 fail-closed on failing-verdict citations (2026-11-30).  Reporting ``bound_failed_verdict``
+was not enough: an audit that names a failing verdict and then exits 0 (``RESULT: OK``) lets a
+complete row stand on a FAILING verdict.  A ``status=complete`` row bound to a verdict whose
+``passed`` is false is now a DEFECT the audit fails on: ``ok`` is false, ``RESULT: FAIL`` prints,
+every id is named (text output ``FAILVERDICT <row> <run> verdict passed=false``; ``--json``
+``.bound_failed_verdict`` unchanged in shape), and the exit code is the ordinary defect exit 1.
+An honest lesser class stays reported but NEVER fatal: a row that is NOT ``complete`` whose own
+task carries a ``passed=false`` verdict appears as ``open_failed_verdict`` in ``--json`` and
+``OPENFAIL <row> ...`` in text — a standing finding about an open row, not a closure defect.
+
 AUG-205 writer-side drift (2026-11-23).  ``boardctl`` in the coding-hermes-tools repo writes a
 complete flip's ``--evidence-run-id`` ONLY into ``detail.evidence[]`` and never into the row's
 top-level ``evidence_run_id`` field, which this audit's test contract used to refuse outright — every
@@ -46,8 +56,10 @@ Usage:
     python3 scripts/audit_board_evidence.py --board .coding-hermes/board/tasks.jsonl --verbose
     python3 scripts/audit_board_evidence.py --board .coding-hermes/board/tasks.jsonl --json
 
-Exit codes: 0 every complete row is bound or carries a true ``none:<reason>`` and no row carries an
-unresolvable self-declared label; 1 any missing/unresolvable/label defect; 2 usage or IO error.
+Exit codes: 0 every complete row is bound or carries a true ``none:<reason>``, and every bound
+citation's verdict reads ``passed=true``; 1 any missing/unresolvable/label defect, or a
+complete row bound to a verdict that reads ``passed=false`` (the AUG-182 fail-closed class,
+machine-readable in ``.bound_failed_verdict``); 2 usage or IO error.
 """
 
 from __future__ import annotations
@@ -461,6 +473,19 @@ def audit(board: Path, history: Path) -> dict:
     counts = {BOUND: 0, NONE: 0, UNRESOLVABLE: 0, MISSING: 0}
     for decision in decisions:
         counts[decision.state] += 1
+    open_failed = sorted(
+        row_id
+        # AUD-182 lesser class: an OPEN row whose own task carries a failing verdict is a
+        # standing finding (reported, never fatal); a COMPLETE row binding such a verdict is
+        # the closure defect that flips `ok` below.
+        for row in rows
+        if row.get("status") != "complete"
+        for row_id in [row["id"]]
+        if any(
+            not verdicts[run].error and verdicts[run].passed is False
+            for run in by_task.get(row_id, [])
+        )
+    )
     bound_failed = [
         d.row_id for d in decisions if d.state == BOUND and d.passed is False
     ]
@@ -478,12 +503,14 @@ def audit(board: Path, history: Path) -> dict:
         "missing": counts[MISSING],
         "bound_failed_verdict": bound_failed,
         "bound_legacy_citation": sorted(legacy_bound),
+        "open_failed_verdict": open_failed,
         "label_defects": sorted(label_defects),
         "reasons": reason_histogram(decisions),
         "decisions": decisions,
         "ok": counts[MISSING] == 0
         and counts[UNRESOLVABLE] == 0
         and not label_defects
+        and not bound_failed
         and counts[BOUND] + counts[NONE] + counts[UNRESOLVABLE] == len(complete),
     }
 
@@ -518,6 +545,17 @@ def render(result: dict, verbose: bool) -> list[str]:
         lines.append(f"reason={reason} rows={count}")
     for row_id, detail in result["label_defects"]:
         lines.append(f"LABEL {row_id} {detail}")
+    for row_id in result["open_failed_verdict"]:
+        lines.append(
+            f"OPENFAIL {row_id} its task carries a verdict that reads passed=false "
+            "(reported, not fatal — the row is still open)"
+        )
+    for decision in result["decisions"]:
+        if decision.state == BOUND and decision.passed is False:
+            lines.append(
+                f"FAILVERDICT {decision.row_id} {decision.run_id} "
+                f"verdict passed=false — a complete row stands on a failing verdict"
+            )
     for decision in result["decisions"]:
         if decision.state in {UNRESOLVABLE, MISSING}:
             lines.append(
