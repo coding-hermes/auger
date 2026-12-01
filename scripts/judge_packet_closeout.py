@@ -68,6 +68,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -285,6 +286,28 @@ def parity_check(args: argparse.Namespace, packet_doc: dict) -> dict:
 
 
 # ---------------------------------------------------------------- step 3: the judge leg
+#: One acceptance-criteria line that carries its own id (``SPEC-APPROVAL-AC1: ...``,
+#: ``AC3: ...``). A blob shaped this way is one criterion PER LINE to the engine.
+_AC_ENTRY = re.compile(r"^[A-Z][A-Z0-9_.-]*AC\d+\b")
+
+
+def criteria_items(text: str | None) -> list[str]:
+    """Split an acceptance-criteria blob into the per-criterion items the engine grades.
+
+    The engine's coverage stage (`engine/gate.py::check_coverage`) requires ONE verdict
+    item per criteria element and matches them by normalised text, so handing it a single
+    newline-joined blob can never be covered: a judge that grades all five ACs still leaves
+    the one blob criterion `ungraded` and the verdict FAILs for a reason that has nothing to
+    do with the work. A blob whose every line carries its own AC id is therefore one
+    criterion per line, order preserved, bytes untouched; any other shape (prose paragraphs,
+    one line, an empty blob) stays exactly what it was. No dedupe, no truncation, no reflow.
+    """
+    lines = [line.strip() for line in (text or "").splitlines() if line.strip()]
+    if len(lines) > 1 and all(_AC_ENTRY.match(line) for line in lines):
+        return lines
+    return [text] if text else []
+
+
 def run_judge(request: dict) -> dict:
     """The judge leg as one importable function — driven in-process by the tests, in a
     subprocess (the GitReins venv's interpreter) by the flow.
@@ -330,10 +353,12 @@ def run_judge(request: dict) -> dict:
     task = engine_tasks.Task(
         id=str(packet["board_id"]),
         title=str(request.get("title") or packet["board_id"]),
-        criteria=[
+        # ONE engine criterion per AC: the coverage stage matches verdict items to
+        # criteria elements one-for-one, so a single newline-joined blob is ungradeable.
+        criteria=criteria_items(
             document.get("acceptance_criteria")
             or packet["board_task"]["acceptance_criteria"]
-        ],
+        ),
     )
     task.board_task = packet["board_task"]  # type: ignore[attr-defined]
     task.auger_packet = packet  # type: ignore[attr-defined]
