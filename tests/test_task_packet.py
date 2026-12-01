@@ -76,6 +76,7 @@ def write_corpus(
     *,
     test_path: str = TRACKED_TEST,
     selector: str = TRACKED_SELECTOR,
+    runner: str = "pytest",
     prose: str = "Export this task as one canonical board row.",
 ) -> Path:
     """One task, one in-scope requirement, one verification obligation, one excluded requirement."""
@@ -88,7 +89,7 @@ def write_corpus(
         "    The plan export produces one canonical board row per task.\n"
         "  </requirement>\n"
         '  <verification id="SG8-PVER-1" kind="verification" status="active" version="1.0.0"\n'
-        '                applies-to="auger.packet" method="test" type="test" runner="pytest"\n'
+        f'                applies-to="auger.packet" method="test" type="test" runner="{runner}"\n'
         f'                path="{test_path}" selector="{selector}"\n'
         '                assertions="the packet names the obligation exactly" />\n'
         '  <acceptance id="SG8-PAC-1" kind="acceptance" status="active" version="1.0.0"\n'
@@ -770,6 +771,83 @@ def test_a_false_worker_summary_cannot_pass_a_red_obligation(tmp_path: Path) -> 
     )
     assert control["status"] == "pass", control
     assert control["citations"] == [], control["citations"]
+
+
+# ---------------------------------------------------------------- AUG-218: the go runner seam
+def test_a_go_runner_packet_resolves_in_the_judge_packet_validator(
+    tmp_path: Path,
+) -> None:
+    """AUG-218 AC2/AC3: a go-runner obligation produces a packet the validator resolves.
+
+    The packet's test ref carries the runner the corpus authored (`go`), the judge-packet
+    build accepts it against a repo where example_test.go is really tracked, and the
+    validator's mirror (`validate_judge_packet`) finds nothing unresolved. The refusal for
+    UNREGISTERED runners is proved separately (`test_the_packet_test_ref_runner_gate_...`).
+    """
+    boardctl_or_skip()
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    (repo / "example_test.go").write_text(
+        'package example\nimport "testing"\nfunc TestPresent(t *testing.T) {}\n',
+        encoding="utf-8",
+    )
+    subprocess.run(["git", "-C", str(repo), "add", "example_test.go"], check=True)
+
+    root, board, ledger, plan = approved_plan(
+        tmp_path, test_path="example_test.go", selector="TestPresent", runner="go"
+    )
+    entry = plan["tasks"][0]
+    assert entry["test_refs"][0]["runner"] == "go", entry["test_refs"]
+    row = board_row(board, TASK)
+    out = tmp_path / "packet.json"
+
+    code, stdout, err = judge_packet(root, board, ledger, out=out, repo_root=repo)
+    assert code == 0, f"spec judge-packet refused a go-runner row: {err}"
+    packet = json.loads(stdout)["packet"]
+    assert packet["test_refs"][0]["runner"] == "go", packet["test_refs"]
+    unresolved = auger.validate_judge_packet(packet, row, repo_root=repo)
+    assert unresolved == [], unresolved
+    # On disk: the written file is the printed packet (the judge's actual input).
+    assert json.loads(out.read_text(encoding="utf-8"))["packet"] == packet
+
+
+def test_the_packet_test_ref_runner_gate_accepts_exactly_the_registered_runners() -> (
+    None
+):
+    """AUG-218 AC3: SPEC_RUNNERS is the packet vocabulary; unregistered runners still refuse.
+
+    Unit proof over the named seam (`_packet_test_ref_ok`): every registered runner is valid
+    by NAME and by its SPEC_RUNNERS argv form; the pytest argv stays valid with ANY
+    interpreter prefix; an unregistered name, an unregistered argv, a padded go argv and a
+    missing runner all refuse — the seam widened, it did not open.
+    """
+    base = {
+        "id": "SG8-PVER-1",
+        "status": "active",
+        "digest": "a" * 64,
+        "path": "tests/test_xml_specs.py",
+        "selector": TRACKED_SELECTOR,
+    }
+    valid = [
+        {"runner": "pytest"},
+        {"runner": [sys.executable, "-m", "pytest"]},
+        {"runner": ["/opt/other-python", "-m", "pytest"]},
+        {"runner": "go"},
+        {"runner": list(auger.SPEC_RUNNERS["go"])},
+    ]
+    for ref in valid:
+        assert auger._packet_test_ref_ok({**base, **ref}, None) is True, ref
+    invalid = [
+        {"runner": "deno"},
+        {"runner": "pytest "},  # not stripped: the packet vocabulary is exact
+        {"runner": ["ruby", "test"]},
+        {"runner": ["go", "test", "-run", "TestPresent"]},
+        {"runner": None},
+        {},
+    ]
+    for ref in invalid:
+        assert auger._packet_test_ref_ok({**base, **ref}, None) is False, ref
 
 
 # ---------------------------------------------------------------- the gate arm

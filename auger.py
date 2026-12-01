@@ -10272,11 +10272,17 @@ def _plan_test_obligations(blocks: list, packet: dict, task_id: str) -> tuple:
         if not path:
             continue
         runner = (obligation.get("runner") or "").strip()
-        if runner and runner != "pytest":
+        # AUG-218: the seam, not a second allow-list. `spec check` validates a runner against
+        # SPEC_RUNNERS (the one registration surface), so refusing a REGISTERED runner here
+        # produced a plan that refuses what its own corpus check accepts. The refusal stays,
+        # narrowed to exactly the unregistered set — an obligation naming a runner nobody
+        # registered still produces a packet the consumer refuses.
+        if runner and runner not in SPEC_RUNNERS:
             raise SpecError(
                 "unsupported-test-runner",
-                f"{task_id}: {block['id']} names runner={runner!r}; the judge harness runs pytest, "
-                "so a plan naming another runner produces a packet the consumer refuses",
+                f"{task_id}: {block['id']} names runner={runner!r}; the registered runners "
+                f"are {', '.join(sorted(SPEC_RUNNERS))}, so a plan naming an unregistered "
+                "runner produces a packet the consumer refuses",
             )
         selector = (obligation.get("selector") or "").strip()
         if not selector:
@@ -10290,7 +10296,7 @@ def _plan_test_obligations(blocks: list, packet: dict, task_id: str) -> tuple:
                 "id": block["id"],
                 "kind": block["kind"],
                 "method": block.get("method") or "",
-                "runner": "pytest",
+                "runner": runner or "pytest",
                 "path": path,
                 "selector": selector,
             }
@@ -10303,7 +10309,7 @@ def _plan_test_obligations(blocks: list, packet: dict, task_id: str) -> tuple:
                 "version": block["version"],
                 "source": block["source"],
                 "digest": spec_block_digest(block),
-                "runner": "pytest",
+                "runner": runner or "pytest",
                 "path": path,
                 "selector": selector,
             }
@@ -11044,10 +11050,16 @@ def _packet_test_ref_ok(ref: dict, repo_root) -> bool:
     path = str(ref.get("path") or "")
     selector = str(ref.get("selector") or "")
     runner = ref.get("runner")
-    valid_runner = runner == "pytest" or (
+    # AUG-218: SPEC_RUNNERS is the one runner vocabulary, here too. A ref is valid when it
+    # names a REGISTERED runner, or when its argv matches a registered runner's argv tail —
+    # the pytest arm stays prefix-loose (any interpreter), because a packet minted on one
+    # host is resolved on another and `sys.executable` is not portable. An unregistered name
+    # or argv refuses exactly as before.
+    registered_tails = {tuple(argv[-2:]) for argv in SPEC_RUNNERS.values()}
+    valid_runner = (isinstance(runner, str) and runner in SPEC_RUNNERS) or (
         isinstance(runner, list)
         and len(runner) >= 2
-        and runner[-2:] == ["-m", "pytest"]
+        and tuple(runner[-2:]) in registered_tails
     )
     if not valid_runner:
         return False
