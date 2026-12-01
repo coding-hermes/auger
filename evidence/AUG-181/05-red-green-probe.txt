@@ -1,0 +1,34 @@
+# AUG-181 verification (duplicate dispatch, 2026-11-30) — RED/GREEN probe on THROWAWAY prefixes
+# command: .venv/bin/python /home/kara/.hermes/cache/scratch/aug181-probe.py
+# prefixes touched: /auger/AUG181-probe, /auger/AUG181-probe-prefix, /auger/AUG181-probe-fixed
+# no /auger/AUG176-* writes
+
+=== RED 1: the substrate appends on a repeated key write (no upsert) ===
+  RED1 read-back prefix=/auger/AUG181-probe/
+  RED1 keys=1 rows=2 max_copies=2
+  RED1   PROBE-RED-001: rows=2
+  RED1 verdict: one key written twice -> 2 rows (append, no upsert). defect confirmed.
+
+=== RED 2: PRE-FIX register (73fa5b2^) run twice on an unchanged corpus ===
+  RED2 run1: {'project': 'probe', 'blocks': 2, 'rows_written': 2, 'failed_rows': []}
+  RED2 run2: {'project': 'probe', 'blocks': 2, 'rows_written': 2, 'failed_rows': []}
+  RED2 read-back prefix=/auger/AUG181-probe-prefix/
+  RED2 keys=2 rows=4 max_copies=2
+  RED2   PROBE-A: rows=2
+  RED2   PROBE-B: rows=2
+  RED2 verdict: pre-fix register doubles every key on a second run. defect reproduced.
+
+=== GREEN: POST-FIX register (worktree HEAD) run twice on an unchanged corpus ===
+  GREEN run1: {'project': 'probe', 'blocks': 2, 'rows_planned': 2, 'rows_written': 2, 'skipped_existing': 0, 'failed_rows': []}
+  GREEN run2: {'project': 'probe', 'blocks': 2, 'rows_planned': 2, 'rows_written': 0, 'skipped_existing': 2, 'failed_rows': []}
+  GREEN read-back prefix=/auger/AUG181-probe-fixed/
+  GREEN keys=2 rows=2 max_copies=1
+  GREEN   PROBE-A: rows=1
+  GREEN   PROBE-B: rows=1
+  GREEN verdict: second run wrote 0 rows; every key holds exactly ONE row.
+
+=== census (AC1 read-back shape) against the throwaway fixed prefix ===
+  /auger/AUG181-probe-fixed/: keys=2 rows=2 duplicate_keys=0
+  read-back: GET http://127.0.0.1:3000/api/memories?namespace=auger&prefix=%2Fauger%2FAUG181-probe-fixed%2F&limit=500&offset=0 — paged via hasMore/nextOffset until the walk completes
+
+ALL PROBE ASSERTIONS PASSED (throwaway prefixes only: /auger/AUG181-probe*, no AUG176 writes)

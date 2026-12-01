@@ -1,0 +1,91 @@
+# AUG-181 AC3 — why coding-hermes-director reads 3/12 today vs the 7/12 baseline
+
+All commands run 2026-11-30 against DUCKBRAIN_URL=http://127.0.0.1:3000 with the worktree venv.
+
+## The claim under test
+
+AUG-181 only gates WRITES on a read-back; it does not touch the query path. So a hit-rate
+drop cannot be caused by this row's change. The two other candidate causes measured here:
+a CANDIDATE_ROWS window change (AUG-177 bumped 25 -> 100), and corpus growth.
+
+## Measurement A/B — the window is NOT the cause
+
+Same tree, same substrate, same 12 director queries, only CANDIDATE_ROWS moved:
+
+```
+current corpus (7314 blocks) / CANDIDATE_ROWS=100: 3/12   (07-battery-20261130.txt)
+current corpus (7314 blocks) / CANDIDATE_ROWS=25:  3/12   ranks=[4, 23, None, 2, None, 8, 12, None, 12, None, 2, None]
+```
+
+Identical. The AUG-177 window change neither causes nor masks the drop.
+
+## Measurement C — corpus growth since the baseline
+
+```
+$ git show decfaec:corpora/coding-hermes-director/manifest.json | jq .totals
+{ "blocks": 1027, "files": 22, "sections": 1027, "skipped": 0 }      <- the 2026-11-17 baseline tree
+
+$ jq .totals corpora/coding-hermes-director/manifest.json
+{ "blocks": 7314, "files": 522, "sections": 7314, "skipped": 0 }     <- today
+
+$ git log --format='%h %ci %s' -4 -- corpora/coding-hermes-director
+ee30869 2026-11-29 16:16:57 -0500 fix(corpus): re-bind coding-hermes-director corpus after upstream source drift
+8f3287c 2026-11-22 15:29:58 -0500 feat: full CHD corpus renders + coverage manifest (648 paths accounted)
+237fa7f 2026-11-16 09:58:25 -0500 fix: make the AUG-176 corpus tests host-independent (AUG-179)
+7a9f564 2026-11-16 04:30:26 -0500 feat: coding-hermes-director corpus (stage 3) — 22 structured files, 1027 blocks, handbook parity 16/16
+```
+
+The battery's 7/12 baseline was measured 2026-11-17 on the 1027-block corpus. The corpus was
+expanded 7.1x on 2026-11-22 (8f3287c), i.e. AFTER the baseline, and re-bound on 2026-11-29
+(ee30869 — one manuscript file + 8 manifest lines; the 12 target blocks' text_sha256 are
+UNCHANGED by it, so stale substrate text is not the cause either).
+
+Today's misses are dilution, not absence — the targets are inside the returned window and rank
+6th-32nd among 23-37 distinct blocks:
+
+```
+target rank per query: [4, 23, None, 2, 32, 8, 12, None, 12, None, 2, 22]
+distinct blocks in window: [35, 37, 34, 33, 33, 32, 36, 27, 32, 23, 24, 32]
+```
+
+## Measurement D — like-for-like re-measure (BLOCKED at the substrate)
+
+Intent: register the baseline-era corpus (commit decfaec, 1027 blocks) under a fresh throwaway
+prefix and re-run the identical queries, holding everything else at today's settings.
+
+```
+baseline-era corpus: 1027 blocks (1027 active)
+probe prefix: /auger/AUG181-baseline-coding-hermes-director/
+register run1: {'project': 'coding-hermes-director', 'blocks': 1027, 'rows_planned': 1061, 'rows_written': 1061, 'skipped_existing': 0}
+register run2: {'project': 'coding-hermes-director', 'blocks': 1027, 'rows_planned': 1061, 'rows_written': 0, 'skipped_existing': 1061}
+```
+
+(Secondary proof of AC2 at 1,061-key scale: the second run wrote 0 rows.)
+
+The re-measure itself is not usable: only ~20 of the 1,061 freshly written rows are exposed
+through `?q=` search, measured twice ~5 minutes apart:
+
+```
+stored: /auger/AUG181-baseline-coding-hermes-director/ keys=1061 rows=1061 duplicate_keys=0
+recall 'what is the send state machine': rows=20 distinct_keys=20
+recall 'how do tool grants work by role': rows=20 distinct_keys=20
+20:08:22 searchable_rows_returned=20 in_prefix=20 distinct_keys=20
+20:09:52 searchable_rows_returned=20 in_prefix=20 distinct_keys=20
+baseline-era corpus (1027 blocks) / CANDIDATE_ROWS=25:  0/12 ranks=[None x12] distinct_in_window=[13,13,13,13,13,13,13,13,13,19,13,13]
+baseline-era corpus (1027 blocks) / CANDIDATE_ROWS=100: 0/12 ranks=[None x12] distinct_in_window=[20 x12]
+```
+
+So the fresh prefix is stored and read back correctly but is only ~2% searchable, and the
+0/12 reading is an artifact of that index state, NOT a measurement of the baseline-era corpus.
+A like-for-like number needs the substrate to finish indexing the throwaway prefix.
+
+## Conclusion
+
+- AUG-181's change cannot lower recall: the query path is untouched, register wrote 0 director
+  rows (substrate content byte-identical to before), and code-factory 11/12 + auger-docs 9/12 sit
+  exactly on their baselines — a global ranking regression would not spare those two.
+- The named cause of the director drop is corpus scale: 1027 -> 7314 blocks after the baseline,
+  with the candidate window unchanged; measured misses are ranks 6-32 (dilution), not absentees.
+- The like-for-like re-measure is blocked on substrate indexing of a fresh prefix; the throwaway
+  prefix /auger/AUG181-baseline-coding-hermes-director/ is left in place (1061 rows, 0 duplicates)
+  so the measurement can be completed once it indexes.

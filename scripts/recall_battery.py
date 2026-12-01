@@ -128,7 +128,13 @@ QUERIES: dict[str, list[tuple[str, str]]] = {
         ("why is the xml spec graph authored", "AD-SPEC-003-XML-SPECS-RATIONALE-S001"),
         (
             "what is the refusal contract for xml specs",
-            "AD-SPEC-003-XML-SPECS-REFUSAL-CONTRACT-S005",
+            # AUG-181 verification: SPEC-003 was rewritten (AUG-155) and the auger-docs
+            # corpus regenerated twice (a86d606, c529571) — the same "Refusal contract"
+            # section now carries block id -S013, not -S005. A target that no longer
+            # exists aborts `run` before a single query (resolve_targets), so this list is
+            # pinned against the shipped manifests by
+            # test_all_recall_battery_targets_resolve_against_shipped_corpora.
+            "AD-SPEC-003-XML-SPECS-REFUSAL-CONTRACT-S013",
         ),
         (
             "what does the muster consumer contract require",
