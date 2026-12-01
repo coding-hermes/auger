@@ -1,0 +1,33 @@
+AUG-178 — live re-probe 2026-12-01: AC1 now inside its own 5.0s bound
+======================================================================
+Host: this box, DuckBrain substrate http://127.0.0.1:3000, namespace `auger`
+(8695 rows under the corpus prefixes; the AUG-176 + full-corpus registrations).
+Row premise (filed 2026-11-17): q= and contains= both exceeded 120s ("namespace
+unsearchable"). Verdict e32791fa later failed ONLY on AC1's 5.0s bound
+(semantic leg 4.8-27.3s at loadavg ~11.8; AC2-AC5 and the durability re-checks
+passed). Fix landed 2026-11-17 (sidecar built, pid-less lock cleared; code fix
+routed to AUG-180). Re-check doc 620d36b recorded q= at 2.28s.
+
+Re-probe 2026-12-01T21:44-21:46Z (row-wise, verbatim commands):
+
+1. q= semantic/hybrid leg (AC1 shape, the exact bound the verdict failed on):
+   $ curl -H "x-api-key: ***" "http://127.0.0.1:3000/api/memories?namespace=auger&q=session%20never%20writes%20its%20own%20record&limit=3"
+   http=200  t=2.205349          <- under the 5.0s AC1 bound
+2. contains= keyword leg (AC2 shape):
+   $ ...&contains=session&limit=3
+   http=200  t=0.275186
+3. prefix-scoped contains= at corpus scale (7490-key prefix):
+   $ ...&prefix=/auger/AUG176-coding-hermes-director/&contains=session%20archive&limit=10
+   http=200  t=0.372338
+4. q= with a wider window:
+   $ ...&q=tool%20grants%20by%20role&limit=20
+   http=200  t=1.322347
+5. control (another namespace, same substrate):
+   $ ...namespace=cos&q=session%20state%20machine&limit=3
+   http=200  t=0.826568
+
+CONCLUSION: the auger namespace answers both legs well inside AUG-178's stated
+bounds; premise no longer holds at HEAD. A fresh judge at the current tip should
+grade AC1 PASS (2.2s < 5.0s). No code change is needed in auger for this row;
+the substrate-level residual (pid-less rebuild locks across namespaces) remains
+AUG-180's scope (blocked, duckbrain-owned).

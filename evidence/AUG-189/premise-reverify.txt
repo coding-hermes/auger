@@ -1,0 +1,28 @@
+AUG-189 — premise re-verification, closed without a code change
+================================================================
+Measured 2026-12-01 on this host at bf2ae82 (merged main).
+
+ROW PREMISE (filed 2026-11-20): tests/gate.sh called bare `python3 -m pytest`,
+so whichever python3 was first on PATH graded the tree (a 3.14.9 agent venv vs
+/usr/bin/python3 3.14.4 without lxml), and a clean tree could grade RED with
+collection errors.
+
+STATE AT HEAD: fixed by 900de88 "AUG-189: the gate selects and names its pytest
+interpreter":
+
+  tests/gate.sh:53-65
+    GATE_PYTHON=""
+    ...(candidate selection from the repo's .venv)...
+    if [ -z "$GATE_PYTHON" ]; then
+      GATE_PYTHON="$(command -v python3 || true)"
+    fi
+    echo "gate pytest interpreter: ${GATE_PYTHON:-unavailable}"
+  tests/gate.sh:273 runs: setsid ... "$GATE_PYTHON" -m pytest <file list>
+
+Observable in every gate run since: the gate prints its interpreter, e.g.
+  gate pytest interpreter: /home/kara/auger/.venv/bin/python
+(seen in run bfd250c1's tests arm, 2026-12-01, and in the merged-main gate
+~/.hermes/goals/sg11-mergedmain-gate-20261201T2141Z.log).
+
+CONCLUSION: the gate selects and names a real interpreter; the row's premise no
+longer holds. No code change needed. Closed on premise verification.
