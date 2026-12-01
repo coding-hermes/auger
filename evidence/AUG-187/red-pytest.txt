@@ -1,0 +1,33 @@
+F.                                                                       [100%]
+=================================== FAILURES ===================================
+____________ test_a_marker_inside_a_test_string_is_data_not_a_claim ____________
+
+tmp_path = PosixPath('/mnt/ssd/tmp/pytest-of-kara/pytest-9080/test_a_marker_inside_a_test_st0')
+
+    def test_a_marker_inside_a_test_string_is_data_not_a_claim(tmp_path: Path) -> None:
+        """AUG-187: quoting the marker in test/fixture data must not fail a clean diff.
+    
+        The marker is a CLAIM only in trailer position. Before the fix this exact diff (the only added
+        line is a python test string) produced `trace-missing-field` findings and exit 1; the string is
+        DATA — it names no row and cites nothing a reader should resolve.
+        """
+        repo = build_repo(tmp_path)
+        fixture = repo / "tests" / "test_claim_like_fixture.py"
+        fixture.write_text(
+            "def test_document_mentions_the_marker():\n"
+            '    assert "ch:trace row=X spec=docs/SPEC-001-graph.md" in doc\n',
+            encoding="utf-8",
+        )
+        staged = run_git(repo, "add", "--", "tests/test_claim_like_fixture.py")
+        assert staged.returncode == 0, staged.stderr
+    
+        code, out, err = run_cli(repo, staged_diff(repo))
+>       assert code == 0, (code, out, err)
+E       AssertionError: (1, '{"checker":"auger","counts":{"fail":5,"info":0,"warn":0},"diff":{"added_lines":2,"binary_files":[],"changed_files...p/pytest-of-kara/pytest-9080/test_a_marker_inside_a_test_st0/consumer/specs","status":"fail","version":"1.0.0"}
+E         ', '')
+E       assert 1 == 0
+
+tests/test_spec_alignment_check.py:519: AssertionError
+=========================== short test summary info ============================
+FAILED tests/test_spec_alignment_check.py::test_a_marker_inside_a_test_string_is_data_not_a_claim
+1 failed, 1 passed, 29 deselected in 4.47s

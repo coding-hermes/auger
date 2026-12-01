@@ -12211,17 +12211,45 @@ def _spec_check_covers(cited: str, changed: str) -> bool:
     return cited.endswith("/") and changed.startswith(cited)
 
 
+def _spec_check_marker_body(text: str, *, in_board_row: bool = False):
+    """The field body of a TRAILER-POSITIONED `ch:trace` marker, or None when it is data.
+
+    A marker is a CLAIM, so it must occupy marker position: the first content of the added line,
+    optionally behind a line-comment prefix (`#`, `//`, `--`, or a block-comment `*`). A mention
+    that follows code/prose (`assert "ch:trace row=X" in doc`) or sits inside a string literal is
+    fixture data, not a claim, and grading it would fail a clean diff for quoting the contract.
+
+    Board JSONL rows are the one intentional exception: a task row carries its claim in the row's
+    own JSON `reasoning` field, so the marker is searched wherever it sits inside that row.
+    """
+    stripped = text.lstrip()
+    for prefix in ("#", "//", "--", "*"):
+        if stripped.startswith(prefix):
+            stripped = stripped[len(prefix) :].lstrip()
+            break
+    match = SPEC_TRACE_MARKER_RE.match(stripped)
+    if match:
+        return match.group(1)
+    if in_board_row:
+        embedded = SPEC_TRACE_MARKER_RE.search(text)
+        return embedded.group(1) if embedded else None
+    return None
+
+
 def _spec_check_markers(diff: dict) -> list:
-    """Every `ch:trace` marker among the ADDED lines, with its file and new-file line number."""
+    """Every trailer-positioned `ch:trace` marker among the ADDED lines, with file and line."""
     markers: list = []
     for path in diff["order"]:
+        in_board_row = path.startswith(".coding-hermes/board/") and path.endswith(
+            ".jsonl"
+        )
         for line_no, text in diff["files"][path]["added"]:
-            match = SPEC_TRACE_MARKER_RE.search(text)
-            if not match:
+            body = _spec_check_marker_body(text, in_board_row=in_board_row)
+            if body is None:
                 continue
             fields: dict = {}
             unknown: list = []
-            for token in match.group(1).split():
+            for token in body.split():
                 if "=" not in token:
                     # Prose after the marker is not part of it: the marker is the leading run of
                     # key=value tokens, exactly as a reader (and a grep) sees it.
