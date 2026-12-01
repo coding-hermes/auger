@@ -350,17 +350,30 @@ def run_judge(request: dict) -> dict:
             "worker_summary": request.get("worker_summary"),
         }
 
+    board_task = packet["board_task"]
+    # ONE engine criterion per AC: the coverage stage matches verdict items to criteria
+    # elements one-for-one, so a single newline-joined blob can never be fully graded.
+    criteria = criteria_items(
+        document.get("acceptance_criteria") or board_task["acceptance_criteria"]
+    )
+    # `Judge._prepare_auger_task` REPLACES the task's criteria with the ones the packet
+    # adapter derives for itself (`engine/auger_packet.py`: `criteria = acceptance if
+    # isinstance(acceptance, list) else [acceptance]`, over `board_task["acceptance_criteria"]`),
+    # and the pipeline grades THAT list — not the Task's. So the board task handed to the
+    # engine carries the same split (a list is a shape the adapter documents), and the graded
+    # criteria and the recorded task criteria can never disagree again. In-memory only: the
+    # packet FILE on disk is untouched, the criteria text is untouched, and the parity check
+    # keeps comparing the document-level `acceptance_criteria` bytes exactly as before.
+    if len(criteria) > 1:
+        board_task = {**board_task, "acceptance_criteria": list(criteria)}
+        packet["board_task"] = board_task  # the context copy the engine persists
+
     task = engine_tasks.Task(
         id=str(packet["board_id"]),
         title=str(request.get("title") or packet["board_id"]),
-        # ONE engine criterion per AC: the coverage stage matches verdict items to
-        # criteria elements one-for-one, so a single newline-joined blob is ungradeable.
-        criteria=criteria_items(
-            document.get("acceptance_criteria")
-            or packet["board_task"]["acceptance_criteria"]
-        ),
+        criteria=criteria,
     )
-    task.board_task = packet["board_task"]  # type: ignore[attr-defined]
+    task.board_task = board_task  # type: ignore[attr-defined]
     task.auger_packet = packet  # type: ignore[attr-defined]
     if request.get("worker_summary"):
         task.worker_summary = request["worker_summary"]  # type: ignore[attr-defined]

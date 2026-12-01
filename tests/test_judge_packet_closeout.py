@@ -730,10 +730,12 @@ def test_the_split_is_what_the_engines_coverage_stage_needs():
 
 
 def test_run_judge_hands_the_engine_one_criterion_per_ac(tmp_path, monkeypatch):
-    """WIRING: the Task `run_judge` builds carries five criteria, not the one blob.
+    """WIRING: the criteria the engine actually GRADES are five, not the one blob.
 
-    The engine's Judge and persist are stubbed, so this is the seam itself: the criteria list
-    the engine would grade. Reverting the call site to `[<blob>]` fails HERE, before any LLM.
+    `Judge._prepare_auger_task` replaces the Task's criteria with the ones the packet adapter
+    derives for itself, so asserting `task.criteria` alone is not enough (a first attempt at
+    this fix passed that assertion and the verdict still read `ungraded: <the blob>`): the
+    adapter's own `prepare()` is driven here too, over exactly the board task the flow set.
     """
     spec_root_or_skip()
     boardctl()
@@ -748,6 +750,7 @@ def test_run_judge_hands_the_engine_one_criterion_per_ac(tmp_path, monkeypatch):
     from engine import judge as engine_judge
     from engine import llm as engine_llm
     from engine import persist as engine_persist
+    from engine.auger_packet import TaskPacketAdapter
 
     seen: dict[str, object] = {}
 
@@ -763,9 +766,8 @@ def test_run_judge_hands_the_engine_one_criterion_per_ac(tmp_path, monkeypatch):
 
         def evaluate_task(self, task, skip_tier2=False):  # noqa: ARG002
             seen["criteria"] = list(task.criteria)
-            seen["acceptance_criteria"] = task.auger_packet["board_task"][
-                "acceptance_criteria"
-            ]
+            seen["board_task"] = task.board_task
+            seen["auger_packet"] = task.auger_packet
             return FakeResult()
 
     monkeypatch.setattr(engine_llm, "LLMClient", lambda: object())
@@ -775,6 +777,11 @@ def test_run_judge_hands_the_engine_one_criterion_per_ac(tmp_path, monkeypatch):
     # The 5-AC blob the real AUG-201-APPROVAL packet carries, fed through the same request.
     document = json.loads(packet_path(tmp_path).read_text(encoding="utf-8"))
     document["acceptance_criteria"] = AC_BLOB
+    document["packet"]["board_task"] = {
+        "id": TASK,
+        "title": "the loop fixture",
+        "acceptance_criteria": AC_BLOB,
+    }
     judged = tmp_path / "five-ac-packet.json"
     judged.write_text(json.dumps(document), encoding="utf-8")
 
@@ -789,10 +796,85 @@ def test_run_judge_hands_the_engine_one_criterion_per_ac(tmp_path, monkeypatch):
         }
     )
     assert response["error"] is None, response
-    # The engine got one criterion per AC line — and the packet itself is untouched, so the
-    # parity comparison still reads the same bytes it always did.
-    assert seen["criteria"] == [
-        line for line in AC_BLOB.splitlines() if line.strip()
-    ], seen
-    assert len(seen["criteria"]) == 5, seen
-    assert seen["acceptance_criteria"] == AC_BLOB, seen
+    expected = [line for line in AC_BLOB.splitlines() if line.strip()]
+    # The Task's criteria...
+    assert seen["criteria"] == expected, seen
+    # ...and the list the engine GRADES, derived by the real adapter from the board task.
+    context = TaskPacketAdapter(str(repo)).prepare(
+        seen["board_task"], seen["auger_packet"]
+    )
+    assert context["criteria"] == expected, context["criteria"]
+    assert len(context["criteria"]) == 5, context["criteria"]
+    # The packet FILE is untouched: the criteria bytes the parity check compares are the same.
+    on_disk = json.loads(judged.read_text(encoding="utf-8"))
+    assert on_disk["acceptance_criteria"] == AC_BLOB, on_disk["acceptance_criteria"]
+
+
+def test_the_board_task_blob_shape_is_left_alone_for_a_single_criterion_packet(
+    tmp_path, monkeypatch
+):
+    """No split -> no rewrite: a one-line criteria packet reaches the adapter byte-identical."""
+    spec_root_or_skip()
+    boardctl()
+    root = write_corpus(tmp_path)
+    board = make_board(tmp_path)
+    make_row(board, CANONICAL, reasoning="the canonical loop row")
+    repo = make_fixture_repo(tmp_path)
+    bind_fixture(root, board, tmp_path / "ledger")
+
+    module = flow_module()
+    sys.path.insert(0, str(gitreins()))
+    from engine import judge as engine_judge
+    from engine import llm as engine_llm
+    from engine import persist as engine_persist
+    from engine.auger_packet import TaskPacketAdapter
+
+    seen: dict[str, object] = {}
+
+    class FakeResult:
+        task_id = TASK
+        passed = True
+        summary = "the engine was not driven here"
+        pipeline_result: dict = {}
+
+    class FakeJudge:
+        def __init__(self, *_args, **_kwargs) -> None:
+            pass
+
+        def evaluate_task(self, task, skip_tier2=False):  # noqa: ARG002
+            seen["criteria"] = list(task.criteria)
+            seen["board_task"] = task.board_task
+            seen["auger_packet"] = task.auger_packet
+            return FakeResult()
+
+    monkeypatch.setattr(engine_llm, "LLMClient", lambda: object())
+    monkeypatch.setattr(engine_judge, "Judge", FakeJudge)
+    monkeypatch.setattr(engine_persist, "persist_evaluation", lambda *_a, **_k: "0" * 8)
+
+    document = json.loads(packet_path(tmp_path).read_text(encoding="utf-8"))
+    one_line = "SPEC-APPROVAL-AC1: the only criterion this row carries."
+    document["acceptance_criteria"] = one_line
+    document["packet"]["board_task"] = {
+        "id": TASK,
+        "title": "the loop fixture",
+        "acceptance_criteria": one_line,
+    }
+    judged = tmp_path / "one-ac-packet.json"
+    judged.write_text(json.dumps(document), encoding="utf-8")
+
+    module.run_judge(
+        {
+            "packet_path": str(judged),
+            "row": TASK,
+            "repo_root": str(repo),
+            "gitreins_root": str(gitreins()),
+            "skip_tier2": True,
+            "digest": "probe",
+        }
+    )
+    assert seen["criteria"] == [one_line], seen
+    assert seen["board_task"]["acceptance_criteria"] == one_line, seen["board_task"]
+    context = TaskPacketAdapter(str(repo)).prepare(
+        seen["board_task"], seen["auger_packet"]
+    )
+    assert context["criteria"] == [one_line], context["criteria"]
