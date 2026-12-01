@@ -104,6 +104,24 @@ T_ANSWERED_BAND = (
 # ch:trace row=AUG-063 test=tests/test_auger.py::test_gate_question_skips_jev_on_an_obvious_hit evidence=~/.hermes/state/aug063-evidence/focused.log witness=none:worktree-branch-merged-by-foreman
 COS_HIT = 0.85  # best lexical cosine >= this -> an obvious HIT: the query restates the evidence
 COS_MISS = 0.10  # best lexical cosine <= this -> an obvious MISS: no evidence is remotely about it
+# AUG-SURGERY-2. The ask loop's PARAPHRASE guard: a generated candidate that restates a question
+# already on the project's record — open OR settled — is dropped before it can be stored, on the
+# same local term-frequency cosine AUG-063/AUG-203 use. Calibrated on the 2026-11-21 surgery run's
+# measured clusters (evidence: .tmp-surgery-summary.md, READ-ONLY run artifact): every verbatim
+# paraphrase pair scored 0.63-0.74, while every measured non-paraphrase pair — including the
+# adjacent-subject case that shares the same illustrative example but asks a different question —
+# scored <= 0.25. The cut at 0.45 keeps >= 0.18 of margin below the weakest measured paraphrase
+# and >= 0.20 above the strongest measured non-paraphrase, so neither side of the boundary is
+# decided by noise. (JEV's already_answered verdict is about whether EVIDENCE answers a question;
+# it passed this run's restatements through — Q-000016/023 restate Q-000005, Q-000018/020/024/028
+# restate Q-000009, Q-000025/026 restate Q-000007 — which is the defect this guard closes.)
+PARAPHRASE_COS = 0.45
+#: AUG-SURGERY-2: the guard needs SIGNAL. On a two-term question ("First candidate?" vs "Second
+#: candidate?") the term-frequency cosine is quantized to 0.5 by the shared template word alone —
+#: arithmetic noise, not similarity — so a pair is compared only when BOTH sides carry at least
+#: this many distinct terms. Every 2026-11-21 surgery paraphrase carries 8 or more; JEV's own gate
+#: still judges the shorter pairs.
+PARAPHRASE_MIN_TERMS = 6
 T_CONFIDENT = 0.60  # decision confidence below this is surfaced as "needs drilling"
 T_SUBJECT = (
     0.45  # choice confidence below this -> we do not trust the "next subject" pick
@@ -1681,6 +1699,13 @@ def embed_claim(tier: str) -> str:
     return "embedded"
 
 
+#: AUG-SURGERY-2. The banner `answer` prints ABOVE the degraded-write paragraph when a row landed
+#: on the lexical tier — the same event AUG-092 reduces to an inline parenthetical in the recorded
+#: line. A degraded write is a verdict about the evidence chain (semantic recall cannot see the
+#: row), so it is a standalone, greppable line, not a clause.
+WARN_EMBEDDING_DEGRADED = "WARNING: EMBEDDING DEGRADED"
+
+
 def recall(
     ns: str,
     q: str,
@@ -2821,6 +2846,34 @@ def _lexical_cosine(query: str, content: str) -> float:
     na = math.sqrt(sum(n * n for n in a.values()))
     nb = math.sqrt(sum(n * n for n in b.values()))
     return dot / (na * nb) if dot > 0 and na and nb else 0.0
+
+
+def paraphrase_hit(questions: list, text: str) -> tuple[str, str, float] | None:
+    """The stored question `text` paraphrases — (id, status, cosine) — or None.
+
+    AUG-SURGERY-2: the ask loop's duplicate gate. JEV's already_answered verdict decides whether
+    EVIDENCE answers a question; the 2026-11-21 surgery run proved it will pass a candidate that
+    merely RESTATES a question the project already holds (three settled topics came back as eight
+    new Q-ids). This gate is about the question itself, and it is deterministic and free: the
+    local AUG-063 cosine against every stored question of the project, OPEN or SETTLED — the
+    surgery duplicates restated questions their own answers had already closed. Highest cosine
+    wins; the calibrated cut is PARAPHRASE_COS, and a pair is only compared when BOTH texts carry
+    at least PARAPHRASE_MIN_TERMS distinct terms — below that the cosine is arithmetic noise.
+    """
+    want = (text or "").strip()
+    if not want or len(_tf_vector(want)) < PARAPHRASE_MIN_TERMS:
+        return None
+    best: tuple[str, str, float] | None = None
+    for q in questions:
+        other = str(q.get("text") or "")
+        if len(_tf_vector(other)) < PARAPHRASE_MIN_TERMS:
+            continue
+        cos = _lexical_cosine(want, other)
+        if cos < PARAPHRASE_COS:
+            continue
+        if best is None or cos > best[2]:
+            best = (str(q.get("id") or ""), str(q.get("status") or ""), cos)
+    return best
 
 
 def gate_question(ns: str, project_id: str, text: str, limit: int = 5):
@@ -4860,8 +4913,9 @@ def store_proposed_question(
         )
     except SystemExit as exc:
         return "", f"the project's stored questions could not be read — {exc}"
-    # For generated candidates JEV is the duplicate gate. Do not second-guess its calibrated
-    # verdict with local text equality; retain the legacy exact-text guard for the criterion path.
+    # The legacy exact-text guard applies to the criterion path only; generated candidates are
+    # judged below by the AUG-SURGERY-2 paraphrase guard, because JEV's already_answered verdict
+    # is about the EVIDENCE, and the 2026-11-21 surgery run proved it passes restatements through.
     if not generated_text:
         want = text.casefold()
         for q in project_questions:
@@ -4889,6 +4943,17 @@ def store_proposed_question(
                     f"already closed/answered as {q.get('id')} by "
                     f"{closure['closed_by']}{detail}",
                 )
+    # AUG-SURGERY-2: the paraphrase guard runs for BOTH ask paths, on the same read. The
+    # generated path's own DROPPED line is a pre-check; this one is the gate the write actually
+    # passes — a candidate that restates a stored question (open or settled, exact words or not)
+    # is refused here with the twin named, so no ask path can store a paraphrased duplicate.
+    twin = paraphrase_hit(project_questions, text)
+    if twin is not None:
+        return (
+            "",
+            f"paraphrase of {twin[0]} ({twin[1] or 'stored'}; lexical cosine "
+            f"{twin[2]:.2f} >= {PARAPHRASE_COS})",
+        )
     qid = next_id(ns, "question", "Q")
     row = {
         "id": qid,
@@ -5015,6 +5080,27 @@ def _ask_generated_candidates(ns: str, pid: str, state: str, seats: list) -> int
         if already >= T_ANSWERED:
             print(
                 f"  DROPPED {candidate_id}: already answered (JEV noul {already:.2f}) — {text}"
+            )
+            continue
+        # AUG-SURGERY-2: the local paraphrase gate, evaluated BEFORE the ceiling so a dropped
+        # duplicate never consumes budget. JEV's per-candidate already_answered verdict decides
+        # whether the EVIDENCE answers a candidate; the surgery run proved it passes a candidate
+        # that merely restates a stored question (open or settled). The drop names the twin and
+        # the cosine that decided it — a dropped candidate is a verdict, not silence. If the
+        # stored questions cannot be read, nothing is dropped here: the guard inside
+        # store_proposed_question re-checks on the same list before anything is written.
+        try:
+            stored_questions = select(
+                ns, "question", f"project_id=eq.{pid}&order=id.asc"
+            )
+        except SystemExit:
+            stored_questions = []
+        twin = paraphrase_hit(stored_questions, text)
+        if twin is not None:
+            print(
+                f"  DROPPED {candidate_id}: paraphrase of {twin[0]} "
+                f"({twin[1] or 'stored'}; lexical cosine {twin[2]:.2f} >= "
+                f"{PARAPHRASE_COS}) — {text}"
             )
             continue
         # AUG-095: the ceiling bounds ASKING, exactly as in `feedback`. Once it is reached the
@@ -5777,8 +5863,19 @@ def cmd_answer(a):
     pid = p["id"]
     scope = (a.scope or "").strip().lower()
     if scope and scope not in DECISION_SCOPES:
+        # AUG-SURGERY-2: the 2026-11-21 surgery brief's command template passed `--scope design`
+        # and all 33 of its answers fell back to `--scope project` after this refusal. The scope
+        # contract is now stated HERE, at the refusal, because this is the only place a caller
+        # who holds the wrong mental model is guaranteed to read: scope is what the decision
+        # BINDS — its REACH — and "design" names a decision's SUBJECT, which every scope
+        # already carries. A design decision binds its project (or its bundle) exactly like any
+        # other answer, so there is nothing for a `design` value to mean that `project` does not.
         raise SystemExit(
-            f"unknown decision scope {a.scope!r}: expected one of {', '.join(DECISION_SCOPES)}"
+            f"unknown decision scope {a.scope!r}: expected one of {', '.join(DECISION_SCOPES)}. "
+            "Scope is what the decision BINDS — its REACH, not its kind (SPEC-002 section 1). "
+            "There is no 'design' scope: a design decision is recorded at the reach of the "
+            "project it decides for (or the bundle it binds), exactly like any other answer — "
+            "pass no --scope for the project default. Nothing was stored."
         )
     # AUG-038, fail closed BEFORE any decision/options/evidence write: a domain that is not one
     # of the canonical grid's numbers is refused here, while refusing is still free. The empty
@@ -5871,6 +5968,44 @@ def cmd_answer(a):
             f"refused: question {qid!r} does not exist — a decision cannot "
             f"close a question that is not stored"
         )
+    # AUG-SURGERY-2: domain binding flows ask -> answer. `ask` stores its questions with an empty
+    # domain, but a question row can CARRY one (feedback and follow-up rows take the drilling
+    # decision's grid number), and the 2026-11-21 surgery run left 20 of 33 decisions in the
+    # "(none)" bucket because nothing propagated it — every answer had to retype --domain by
+    # hand. When the caller names no --domain, the answer now defaults it, in order: the
+    # question row's own domain, then the domain of the decision that RAISED the question (its
+    # `opens` edge), then the AUG-038 empty contract (a decision may name no domain at all).
+    # The inherited value is validated by the same canonical grid as a typed one — fail closed,
+    # before anything is written — and the recorded line says WHERE the number came from, so an
+    # inherited binding is never mistaken for a typed one.
+    domain_source = ""
+    if qid and not (a.domain or "").strip():
+        inherited = ""
+        qrows = select_or_empty(ns, "question", f"id=eq.{qid}&select=domain&limit=1")
+        if qrows:
+            inherited = str(qrows[0].get("domain") or "").strip()
+            if inherited:
+                domain_source = f"inherited from {qid}"
+        if not inherited:
+            for opener_edge in select_or_empty(
+                ns, "edge", f"project_id=eq.{pid}&kind=eq.opens&dst_id=eq.{qid}"
+            ):
+                if (
+                    opener_edge.get("src_kind") != "decision"
+                    or opener_edge.get("dst_kind") != "question"
+                ):
+                    continue
+                opener = select_or_empty(
+                    ns,
+                    "decision",
+                    f"id=eq.{opener_edge.get('src_id')}&select=domain&limit=1",
+                )
+                if opener and str(opener[0].get("domain") or "").strip():
+                    inherited = str(opener[0]["domain"]).strip()
+                    domain_source = f"inherited from {opener_edge.get('src_id')}"
+                    break
+        if inherited:
+            a.domain, domain_name = resolve_answer_domain(inherited)
     # AUG-028: the LOCAL break this answer records (SPEC-001 BEAT 4's rule-walk trigger). Validated
     # here, before anything is stored: the flag's claim is that the target is ALREADY on the record,
     # and a refusal must leave no half-applied invocation behind.
@@ -6063,15 +6198,47 @@ def cmd_answer(a):
     advance = advance_domain_status(ns, pid, row["domain"])
     impact = bundle_impact(ns, pid, {**row, "scope": stored_scope})
     active_count = 1 if resolved_option else 0
-    domain_note = f"domain {row['domain']} = {domain_name}, " if domain_name else ""
+    domain_note = (
+        f"domain {row['domain']} = {domain_name}"
+        + (f", {domain_source}" if domain_source else "")
+        + ", "
+        if domain_name
+        else ""
+    )
     # AUG-092: "embedded" is the substrate's claim to make — a substrate whose /health carries
     # embedding.healthy=false stored this row lexically and says so instead.
+    # AUG-SURGERY-2: the tier is read ONCE, here, and feeds both the claim and the degraded-write
+    # warning below. The 2026-11-21 surgery run recorded D-050/D-059/D-060 keyword-only on writes
+    # whose same-session `recall` calls reported the semantic tier: the probe is an ADVISORY
+    # /health read adjacent to the write (embedding_status, HEALTH_TIMEOUT) and the substrate's
+    # embedding leg flickers, so a second read could disagree with the first — and the row-level
+    # truth (was THIS write embedded?) is only verifiable by recalling the evidence, which the
+    # warning below names. One read per verb keeps every line this verb prints in agreement.
+    write_tier = retrieval_tier()
     print(
         f"{did} recorded  ({domain_note}"
         f"confidence {_conf_render(row['confidence'])}, "
         f"{active_count} of {len(option_rows)} active, "
-        f"{embed_claim(retrieval_tier())}, scope {decision_scope(row)}{closed})"
+        f"{embed_claim(write_tier)}, scope {decision_scope(row)}{closed})"
     )
+    if write_tier == TIER_LEXICAL:
+        # AUG-SURGERY-2: a degraded write is LOUD, not an inline parenthetical. The row IS
+        # stored and keyword-searchable — nothing was lost — but semantic recall will not
+        # surface it until it is re-embedded, and nothing else on this surface says so. The
+        # remedy is the verb's own repair path: a retry with --id rewrites the evidence
+        # (remember() runs on every answer), so re-running the same arguments once the
+        # substrate's embedding provider is healthy converts the row. This warning is the
+        # write's ONLY durable statement of the degraded state — the decision row carries no
+        # embedding column, which is exactly why it must be said here, loudly.
+        print(
+            f"{WARN_EMBEDDING_DEGRADED}: {did}'s evidence {row['evidence_key']} landed "
+            "keyword-searchable only (embedding.healthy=false at write time) — semantic "
+            "recall will not surface this row until it is re-embedded. Re-run `answer --id "
+            f"{did}` with the same arguments once the substrate's embedding provider is "
+            "healthy, then verify with `recall` on the evidence text. The probe is "
+            "per-write: a recall in the same session may still report the semantic tier, "
+            "so the degraded state is visible only here."
+        )
     # The local break, surfaced in the same grammar `propagate` reports its walk in (AUG-028): the
     # trigger is a claim about a decision that is now DEAD, and the user needs to see both that it is
     # on the record and what reads it. Without a line here the flag would be silent about the one
@@ -14552,7 +14719,9 @@ def main(argv=None):
     s.add_argument(
         "--scope",
         help=f"what this decision BINDS: {' | '.join(DECISION_SCOPES)} "
-        f"(default {DEFAULT_SCOPE})",
+        f"(default {DEFAULT_SCOPE}). Scope is the decision's REACH, not its kind — "
+        "there is no 'design' scope: a design decision binds the project (or bundle) it "
+        "decides for, exactly like any other answer.",
     )
     s.add_argument(
         "--invalidates",

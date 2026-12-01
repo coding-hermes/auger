@@ -12100,3 +12100,454 @@ def test_live_service_fixture_holds_the_lock_at_the_yield(tmp_path, monkeypatch)
             "the fixture generator released the session's own hold on close()"
         )
         assert conftest._SUBSTRATE_LOCK_DEPTH == outer_depth
+
+
+# ================================================ AUG-SURGERY-2: surgery-loop hardening
+# The 2026-11-21 surgery run (P-CHD-SPEC-SYSTEM, evidence .tmp-surgery-log.txt /
+# .tmp-surgery-summary.md, READ-ONLY artifacts a later tick removes) exposed four defects in the
+# ask/answer loop: paraphrased duplicates re-surfaced as new Q-ids (AC1), the question's domain
+# never propagated to its answer (AC2), the answer --scope contract refused 'design' without
+# saying why design is not a scope (AC3), and degraded embedding writes were an inline
+# parenthetical instead of a loud verdict (AC4). Each criterion below is pinned on its own.
+#
+# AC1 calibration texts are VERBATIM from the surgery summary's NO-DOC-ANSWER section (the one
+# cluster whose full question texts the artifact carries); the recall-key strings are the log's
+# own "recall:" probes for the named duplicate clusters. They are embedded as literals because
+# the .tmp evidence files are transient — the CALIBRATION is the contract, not the artifact.
+SURGERY_Q15 = "How should the email manager\u2019s payment automation feature be implemented to securely handle user credentials and price/threshold checks while maintaining separation from core coordination duties?"
+SURGERY_Q17 = "How should the email manager's payment automation feature handle user-configured credential storage, security validation, and price/threshold checks to ensure safe operation?"
+SURGERY_Q21 = "How should the email manager's payment automation feature securely handle user-configured credentials, price/threshold checks, and integration with billing systems while respecting the existing delegation and permission model?"
+SURGERY_Q27 = "How should the email manager's payment automation feature securely store and retrieve user-configured credentials and price/threshold checks while preventing unauthorized access?"
+# Q-000029 / Q-000030 were TRUNCATED with an ellipsis in the summary; the tails are completed
+# minimally. They are the adjacent-subject boundary: same illustrative example, different ask.
+SURGERY_Q29 = "What specific email bill-collection tasks should the illustrative email manager example demonstrate as capabilities with the roster?"
+SURGERY_Q30 = "What specific format, structure, and style elements constitute the NASA handbook style that should be restored to the exported document?"
+
+#: The log's own `recall:` probe terms, one per question of the three named duplicate clusters.
+SURGERY_KEYS = {
+    "Q-000005": "fork permission policies parent snapshot retention session permission resync",
+    "Q-000006": "boardctl-compatible capability work state data structures API endpoints MCP routing",
+    "Q-000007": "permission delegation use grant meta-grant data schemas policy evaluation tool access",
+    "Q-000009": "DuckBrain namespace instance separation work state control namespace",
+    "Q-000016": "configurable fork permission policy default retain snapshots vs current permissions",
+    "Q-000018": "boardctl centralized work state MCP namespace instance organization",
+    "Q-000019": "session export backup restore checkpoint trigger restoration mechanism",
+    "Q-000020": "MCP interfaces data structures centralized boardctl-compatible work state single namespace",
+    "Q-000023": "fork permission policy session snapshot resync no automatic resync",
+    "Q-000024": "boardctl-compatible centralized work state MCP single-writer controller",
+    "Q-000025": "delegation permission model use grant meta-authority tools skills storage",
+    "Q-000026": "delegation permission model enforced hierarchy use grant meta-authority storage",
+    "Q-000028": "boardctl centralized view namespace configuration ticket state MCP tool definitions",
+}
+
+
+def test_paraphrase_threshold_separates_the_surgery_clusters():
+    """AC1: the cut sits between every measured paraphrase and every measured non-paraphrase.
+
+    The surgery evidence names the exact duplicate clusters (Q-000016/023 restate Q-000005;
+    Q-000018/020/024/028 restate Q-000009; Q-000025/026 restate Q-000007). The calibrated
+    threshold must score those paraphrases ABOVE it and the unrelated topics BELOW — with the
+    adjacent-subject case (same email-manager example, different question) on the BELOW side,
+    because dropping that one would refuse a genuinely new question.
+    """
+    verbatim_paraphrases = [
+        (SURGERY_Q15, SURGERY_Q17),
+        (SURGERY_Q15, SURGERY_Q21),
+        (SURGERY_Q15, SURGERY_Q27),
+        (SURGERY_Q17, SURGERY_Q21),
+        (SURGERY_Q17, SURGERY_Q27),
+        (SURGERY_Q21, SURGERY_Q27),
+    ]
+    paraphrase_cos = [auger._lexical_cosine(a, b) for a, b in verbatim_paraphrases]
+    unrelated_cos = [
+        auger._lexical_cosine(SURGERY_Q15, SURGERY_Q29),
+        auger._lexical_cosine(SURGERY_Q15, SURGERY_Q30),
+    ]
+    assert min(paraphrase_cos) >= auger.PARAPHRASE_COS, (
+        f"weakest measured paraphrase {min(paraphrase_cos):.3f} fell below the cut "
+        f"{auger.PARAPHRASE_COS}"
+    )
+    assert max(unrelated_cos) < auger.PARAPHRASE_COS, (
+        f"strongest measured non-paraphrase {max(unrelated_cos):.3f} crossed the cut "
+        f"{auger.PARAPHRASE_COS}"
+    )
+
+    # The named loop clusters, on the log's own recall-key probes: every WITHIN-cluster pair
+    # outranks every CROSS-cluster pair, so the cut separates the duplicate clusters from
+    # unrelated topics even where the key summaries compress the score.
+    within = [
+        ("Q-000005", "Q-000016"),
+        ("Q-000005", "Q-000023"),
+        ("Q-000016", "Q-000023"),
+        ("Q-000009", "Q-000018"),
+        ("Q-000009", "Q-000020"),
+        ("Q-000009", "Q-000024"),
+        ("Q-000009", "Q-000028"),
+        ("Q-000006", "Q-000024"),
+        ("Q-000006", "Q-000028"),
+        ("Q-000007", "Q-000025"),
+        ("Q-000007", "Q-000026"),
+        ("Q-000025", "Q-000026"),
+    ]
+    across = [
+        ("Q-000005", "Q-000007"),
+        ("Q-000005", "Q-000019"),
+        ("Q-000009", "Q-000019"),
+        ("Q-000007", "Q-000016"),
+        ("Q-000023", "Q-000025"),
+        ("Q-000018", "Q-000026"),
+    ]
+    within_cos = [
+        auger._lexical_cosine(SURGERY_KEYS[a], SURGERY_KEYS[b]) for a, b in within
+    ]
+    across_cos = [
+        auger._lexical_cosine(SURGERY_KEYS[a], SURGERY_KEYS[b]) for a, b in across
+    ]
+    assert min(within_cos) > max(across_cos), (
+        f"cluster separation failed: weakest within {min(within_cos):.3f} <= strongest "
+        f"across {max(across_cos):.3f}"
+    )
+
+    # The guard agrees on the pair it exists for, in both directions.
+    hit = auger.paraphrase_hit(
+        [{"id": "Q-000005", "status": "answered", "text": SURGERY_Q15}], SURGERY_Q17
+    )
+    assert hit is not None and hit[0] == "Q-000005" and hit[1] == "answered", hit
+    assert hit[2] >= auger.PARAPHRASE_COS, hit
+    assert (
+        auger.paraphrase_hit(
+            [{"id": "Q-000005", "status": "answered", "text": SURGERY_Q15}], SURGERY_Q29
+        )
+        is None
+    ), "the guard read the adjacent-subject question as a paraphrase"
+    # And the measurability floor: every measured paraphrase carries the term signal.
+    for text in (SURGERY_Q15, SURGERY_Q17, SURGERY_Q21, SURGERY_Q27):
+        assert len(auger._tf_vector(text)) >= auger.PARAPHRASE_MIN_TERMS, text
+
+
+SURGERY_ORIGINAL = (
+    "What happens to the uploaded report when the background worker crashes "
+    "before it finishes processing the report?"
+)
+SURGERY_PARAPHRASE = (
+    "What happens to the report if the background worker fails before it "
+    "finishes processing it?"
+)
+SURGERY_FRESH = (
+    "Who owns the recovery process after delivery, and what is its lifecycle "
+    "once the handover is complete?"
+)
+
+
+def test_store_proposed_question_refuses_a_stored_question_paraphrase(monkeypatch):
+    """AC1 at the write seam: no ask path can store a paraphrase, and the refusal names the twin.
+
+    Stub-backed on purpose (no substrate): the guard is a pure function of the stored question
+    list, and the refusal must leave every write untouched.
+    """
+    stored = [
+        {
+            "id": "Q-000001",
+            "project_id": "P-STUB",
+            "status": "answered",
+            "text": SURGERY_ORIGINAL,
+        }
+    ]
+    monkeypatch.setattr(
+        auger,
+        "select",
+        lambda ns, table, query: list(stored) if table == "question" else [],
+    )
+    written = []
+
+    def record(ns, table, rows):
+        written.append((table, rows))
+        return {"table": table, "row": rows}
+
+    monkeypatch.setattr(auger, "insert", record)
+    monkeypatch.setattr(
+        auger, "next_id", lambda ns, table, prefix, **k: f"{prefix}-000009"
+    )
+    monkeypatch.setattr(auger, "node_exists", lambda ns, table, pk: True)
+
+    qid, why = auger.store_proposed_question(
+        "auger-pytest-stub", "P-STUB", {}, 0.05, text=SURGERY_PARAPHRASE
+    )
+    assert qid == "", qid
+    assert "paraphrase of Q-000001" in why, why
+    assert "answered" in why, why
+    assert "lexical cosine" in why and f">= {auger.PARAPHRASE_COS}" in why, why
+    assert written == [], f"a refused paraphrase still wrote: {written}"
+
+    # Control: a genuinely different question still stores (same seams, same noul).
+    qid2, why2 = auger.store_proposed_question(
+        "auger-pytest-stub", "P-STUB", {}, 0.05, text=SURGERY_FRESH
+    )
+    assert qid2 == "Q-000009", (qid2, why2)
+    assert why2 == "", why2
+    assert any(table == "question" for table, _ in written), written
+
+
+def test_ask_drops_a_generated_paraphrase_the_jev_gate_passed(
+    decided: dict, monkeypatch
+):
+    """AC1 end to end: JEV says NOT answered, the local gate still drops the restatement.
+
+    The surgery run's defect was exactly this split: JEV's already_answered verdict is about the
+    EVIDENCE, so a candidate that merely restates a settled question passed it. The stub makes
+    that explicit — the JEV noul lies far below T_ANSWERED — and the paraphrase gate must be the
+    thing that refuses, naming the twin, its status and the deciding cosine.
+    """
+    ns, pid = decided["ns"], decided["pid"]
+    store_questions(ns, pid, ("Q-000001", SURGERY_ORIGINAL, "answered"))
+    monkeypatch.setattr(auger, "recall", lambda *a, **k: [])
+    monkeypatch.setattr(
+        auger,
+        "generate_candidate_questions",
+        lambda state, count: ([SURGERY_PARAPHRASE], 0.00001, ""),
+    )
+    monkeypatch.setattr(
+        auger,
+        "jev",
+        lambda state, questions: (
+            {
+                "answers": {
+                    "next_question": {"choice": "candidate_1"},
+                    "candidate_1_already_answered": {"noul": 0.05},
+                    "completeness": {"score": 2},
+                }
+            },
+            None,
+        ),
+    )
+    rc, out = run_cli(["-n", ns, "ask"])
+    assert rc == 0, out
+    dropped = next(ln for ln in out.splitlines() if "DROPPED candidate_1" in ln)
+    assert "paraphrase of Q-000001" in dropped, dropped
+    assert "answered" in dropped and "lexical cosine" in dropped, dropped
+    stored = rows(ns, "question", f"project_id=eq.{pid}&order=id.asc")
+    assert [q["id"] for q in stored] == ["Q-000001"], stored
+
+
+def test_ask_stores_a_generated_candidate_that_is_not_a_paraphrase(
+    decided: dict, monkeypatch
+):
+    """AC1 control: a candidate below the cut is asked, exactly as before."""
+    ns, pid = decided["ns"], decided["pid"]
+    store_questions(ns, pid, ("Q-000001", SURGERY_ORIGINAL, "answered"))
+    monkeypatch.setattr(auger, "recall", lambda *a, **k: [])
+    monkeypatch.setattr(
+        auger,
+        "generate_candidate_questions",
+        lambda state, count: ([SURGERY_FRESH], 0.00001, ""),
+    )
+    monkeypatch.setattr(
+        auger,
+        "jev",
+        lambda state, questions: (
+            {
+                "answers": {
+                    "next_question": {"choice": "candidate_1"},
+                    "candidate_1_already_answered": {"noul": 0.05},
+                    "completeness": {"score": 2},
+                }
+            },
+            None,
+        ),
+    )
+    rc, out = run_cli(["-n", ns, "ask"])
+    assert rc == 0, out
+    assert "DROPPED candidate_1" not in out, out
+    assert "ASKED Q-" in out, out
+    stored = rows(ns, "question", f"project_id=eq.{pid}&order=id.asc")
+    assert [q["text"] for q in stored] == [SURGERY_ORIGINAL, SURGERY_FRESH], stored
+
+
+def _answer_without_domain(
+    ns: str, did: str, chosen: str, qid: str = ""
+) -> tuple[int, str]:
+    """`answer` with NO --domain: the shape AC2 says must inherit, instead of retyping."""
+    argv = [
+        "-n",
+        ns,
+        "answer",
+        "--id",
+        did,
+        "--chosen",
+        chosen,
+        "--option",
+        chosen,
+        "--option",
+        "the alternative",
+        "--confidence",
+        "0.8",
+    ]
+    if qid:
+        argv += ["--question-id", qid]
+    return run_cli(argv)
+
+
+def _question_row(ns: str, pid: str, qid: str, text: str, domain: str) -> None:
+    """One stored `question` row with an arbitrary domain — the AC2 inheritance source."""
+    auger.insert(
+        ns,
+        "question",
+        {
+            "id": qid,
+            "project_id": pid,
+            "domain": domain,
+            "text": text,
+            "ring": 1,
+            "qclass": "",
+            "status": "open",
+            "jev_already_answered": -1.0,
+            "jev_checked_at": "",
+        },
+    )
+
+
+def test_answer_inherits_the_domain_of_the_question_row(project: dict):
+    """AC2: answering a question that carries a grid domain binds that domain, and says so.
+
+    The surgery run answered 33 questions with `--domain` retyped by hand (or not at all: 20 of
+    the 33 decisions landed in the "(none)" bucket). Feedback/follow-up question rows carry the
+    drilling decision's grid number; an answer that names no domain must adopt it.
+    """
+    ns, pid = project["ns"], project["pid"]
+    _question_row(ns, pid, "Q-000001", SURGERY_ORIGINAL, "4.05")
+    rc, out = _answer_without_domain(ns, "D-001", "single SQLite file", qid="Q-000001")
+    assert rc == 0, out
+    decision = row(ns, "decision", "id=eq.D-001")
+    assert decision["domain"] == "4.05", decision
+    recorded = next(ln for ln in out.splitlines() if "D-001 recorded" in ln)
+    assert "domain 4.05" in recorded, recorded
+    assert "inherited from Q-000001" in recorded, recorded
+
+
+def test_answer_inherits_the_domain_of_the_decision_that_raised_the_question(
+    project: dict,
+):
+    """AC2's second source: the question row is domain-less, but the decision that opened it is not."""
+    ns, pid = project["ns"], project["pid"]
+    rc, out = answer_cli(ns, "D-001", "4.06", "staging table")
+    assert rc == 0, out
+    _question_row(ns, pid, "Q-000010", SURGERY_FRESH, "")
+    auger.edge(
+        ns,
+        pid,
+        "opens",
+        "decision",
+        "D-001",
+        "question",
+        "Q-000010",
+        source="rule",
+        note="D-001's confidence is thin, so the engine proposed this follow-up",
+    )
+    rc, out = _answer_without_domain(ns, "D-002", "row locking", qid="Q-000010")
+    assert rc == 0, out
+    decision = row(ns, "decision", "id=eq.D-002")
+    assert decision["domain"] == "4.06", decision
+    assert "inherited from D-001" in out, out
+
+
+def test_answer_with_no_domain_source_leaves_the_decision_domainless(project: dict):
+    """AC2 control: no question domain and no opener means the AUG-038 empty contract holds."""
+    ns, pid = project["ns"], project["pid"]
+    _question_row(ns, pid, "Q-000002", SURGERY_FRESH, "")
+    rc, out = _answer_without_domain(ns, "D-003", "row locking", qid="Q-000002")
+    assert rc == 0, out
+    assert row(ns, "decision", "id=eq.D-003")["domain"] == ""
+    recorded = next(ln for ln in out.splitlines() if "D-003 recorded" in ln)
+    assert "domain " not in recorded, recorded
+    assert "inherited" not in out, out
+
+
+def test_answer_refuses_an_inherited_domain_outside_the_grid(project: dict):
+    """AC2 fail-closed: an inherited value gets the SAME grid validation as a typed one."""
+    ns, pid = project["ns"], project["pid"]
+    _question_row(ns, pid, "Q-000003", SURGERY_FRESH, "9.99")
+    code, message, out = run_cli_exit(
+        ["-n", ns, "answer", "--id", "D-004", "--chosen", "x", "--option", "x"]
+        + ["--question-id", "Q-000003"]
+    )
+    assert code != 0, (code, message)
+    assert "9.99" in message, message
+    assert "nothing was stored" in message.lower(), message
+    assert rows(ns, "decision", "id=eq.D-004") == []
+
+
+def test_answer_refuses_design_scope_and_documents_why(project: dict):
+    """AC3: the refusal says scope is the decision's REACH, and why 'design' is not one.
+
+    The 2026-11-21 surgery brief's command template passed `--scope design`; the bare refusal
+    ("expected one of project, bundle") left the contract unexplained and all 33 answers fell
+    back to `--scope project`. The documented refusal is the deliverable.
+    """
+    ns = project["ns"]
+    code, message, out = run_cli_exit(
+        ["-n", ns, "answer", "--scope", "design", "--chosen", "x", "--option", "x"]
+    )
+    assert code != 0, (code, message)
+    assert "unknown decision scope 'design'" in message, message
+    assert "REACH" in message, message
+    assert "no 'design' scope" in message, message
+    assert "Nothing was stored" in message, message
+    assert rows(ns, "decision", "") == []
+
+
+def test_answer_scope_help_documents_the_reach_contract():
+    """AC3: the contract is also on the flag itself, where a caller looks first."""
+    code, message, out = run_cli_exit(["answer", "--help"])
+    text = out + message
+    assert code == 0, (code, text)
+    assert "REACH, not its kind" in text, text
+    assert "no 'design' scope" in text, text
+
+
+def test_answer_degraded_embedding_write_is_loud(decided: dict, monkeypatch):
+    """AC4: a keyword-only write prints a standalone warning naming the row and the remedy.
+
+    The surgery run recorded D-050/D-059/D-060 as "keyword-searchable only" inside the recorded
+    line while `recall` in the same session reported the semantic tier — the degraded state was
+    visible only to a reader squinting at a parenthetical. The warning is now a verdict of its
+    own: it names the evidence key, the lost capability, and the verb's own repair path.
+    """
+    ns, pid = decided["ns"], decided["pid"]
+    _use_health(monkeypatch, HEALTH_EMBEDDING_DOWN)
+    rc, out = answer_cli(ns, "D-092", "4.09", "a lexically stored answer")
+    assert rc == 0, out
+    warning = next(
+        ln for ln in out.splitlines() if ln.startswith(auger.WARN_EMBEDDING_DEGRADED)
+    )
+    assert f"/auger/{pid}/D-092" in warning, warning
+    assert "keyword-searchable only" in warning, warning
+    assert "re-embedded" in warning and "answer --id D-092" in warning, warning
+    assert "per-write" in warning, warning
+
+
+def test_answer_semantic_embedding_write_is_quiet(decided: dict, monkeypatch):
+    """AC4 control: a healthy write prints the claim and no degraded warning."""
+    _use_health(monkeypatch, HEALTH_EMBEDDING_UP)
+    rc, out = answer_cli(decided["ns"], "D-093", "4.09", "a semantically stored answer")
+    assert rc == 0, out
+    assert auger.WARN_EMBEDDING_DEGRADED not in out, out
+
+
+def test_answer_reads_the_embedding_tier_once_per_write(decided: dict, monkeypatch):
+    """AC4: the claim and the warning come from ONE /health read, so they can never disagree.
+
+    The intermittency the surgery run saw came from probing /health at different moments; the
+    verb now reads the tier once and every line it prints is keyed to that one reading.
+    """
+    real = auger.db
+    health_reads = []
+
+    def counting(path, *a, **kw):
+        if str(path) == auger.HEALTH_PATH:
+            health_reads.append(str(path))
+        return real(path, *a, **kw)
+
+    monkeypatch.setattr(auger, "db", counting)
+    rc, out = answer_cli(decided["ns"], "D-094", "4.09", "one health read answer")
+    assert rc == 0, out
+    assert len(health_reads) == 1, health_reads
