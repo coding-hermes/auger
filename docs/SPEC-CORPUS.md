@@ -113,6 +113,46 @@ The exit-code contract is the seam's whole point:
 A no-context answer is a normal outcome (the shipped corpus scopes no rows yet), not an error; an
 ambiguous answer is never silent.
 
+## The selection-time alignment (AUG-203)
+
+Before dispatching a spec-bearing row, the foreman runs ONE command and reads ONE JSON line:
+
+```
+python3 auger.py spec align-selection --row AUG-200 --subject "task packet approval judge leg"
+{"row": "AUG-200", "scores": [0.0938, 0.088, 0.0], "subject": "task packet approval judge leg",
+ "threshold": 0.07, "tier": "semantic", "top_decision_ids": ["D-037", "D-012", "D-011"],
+ "verdict": "align"}
+```
+
+The subject text is the row's OWN concrete subject — at filing, the row's stamped
+`detail.metadata.spec_query.recall` text. The command runs ONLY the real retrieval surface
+(the same `auger recall -p P-CHD-SPEC-SYSTEM` read the AUG-200 enrichment runs, `--limit 5`
+deep by default), names its governing decisions back from the hits' own keys, compares the
+BEST non-superseded decision's similarity with the calibrated threshold, and never invents
+context or dumps the corpus.
+
+The threshold is 0.07, calibrated from a RECORDED run over six known-aligned CHD subjects
+and four deliberately-misaligned subjects (`evidence/AUG-203/calibration.json`; range
+aligned 0.2157-0.5112, misaligned 0.0000-0.0588) and it is applied to auger's OWN lexical
+similarity (the AUG-063 term-frequency cosine between the subject and each hit's content,
+computed in code) — NOT to the substrate's fused `score`. On a hybrid retrieval that score
+is rank-derived Reciprocal Rank Fusion (retriever agreement, not similarity), and the
+records show it ranking nonsense subjects at or above aligned ones; comparing to it is the
+incomparable-numbers trap AUG-092 exists for.
+
+Exit codes and what the dispatch plane does with them:
+
+* **0 `align`** — dispatch proceeds (the verdict and the decision ids are still recorded in
+  the tick evidence).
+* **1 `misalign`** — a DECIDED, surfaceable refusal: the tick report names the verdict and
+  the governing decision ids, and dispatch proceeds only with an explicit override recorded
+  on the row.
+* **2 `unknown`** — a typed refusal, dispatch is NEVER auto-approved (AUG-075): blank
+  input, a retrieval tier outside the calibration (any tier whose hit-ranking provenance
+  was not measured refuses), an EMPTY retrieval, every hit superseded or a non-decision
+  row, or the substrate unreadable. The JSON line carries `verdict: "unknown"` plus a
+  `reason` naming which refusal fired.
+
 ## The spec-to-build loop, on a runnable example (AUG-206)
 
 Eight more subverbs walk ONE task from a `<task>` block to a canonical board row and its judge
