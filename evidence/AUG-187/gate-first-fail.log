@@ -1,0 +1,70 @@
+gate pytest interpreter: /home/kara/worktrees/auger-AUG-187/.venv/bin/python
+== gate mode: FULL gate ==
+== syntax ==
+== lint ==
+All checks passed!
+== pytest ==
+........................................................................ [  7%]
+........................................................................ [ 15%]
+........................................................................ [ 22%]
+........................................................................ [ 30%]
+...................................................s.................... [ 37%]
+...................................s.................................... [ 45%]
+........................................................................ [ 52%]
+........................................................................ [ 60%]
+........................................................................ [ 67%]
+........................................................................ [ 75%]
+............F........................................................... [ 83%]
+........................................................................ [ 90%]
+.......................ss............................................... [ 98%]
+..................                                                       [100%]
+=================================== FAILURES ===================================
+________ test_the_checker_resolves_a_marker_exported_from_the_spec_root ________
+
+tmp_path = PosixPath('/mnt/ssd/tmp/pytest-of-kara/pytest-9062/test_the_checker_resolves_a_ma0')
+
+    def test_the_checker_resolves_a_marker_exported_from_the_spec_root(
+        tmp_path: Path,
+    ) -> None:
+        """The exporter's spec-root-relative `file.xml#ID` form resolves (AUG-201 checker fix).
+    
+        `spec task-export` stamps `spec=approval.xml#SG-APPROVAL-TASK` — SPEC-ROOT relative, because
+        the exporter loaded the corpus through the spec root. The checker used to hold every
+        `path#anchor` value to the REPOSITORY root and refused the exporter's own recorded bytes,
+        which made the write path this row demands uncommittable. The value must resolve when the
+        file exists under the spec root (and the anchor lands in it), and must still be refused when
+        it exists under neither root.
+        """
+        repo = build_checker_repo(tmp_path)
+        diff = DIFF_FRAME.format(
+            row=TASK, spec="approval.xml#SG-APPROVAL-TASK", test_pointer=MARKER_TEST
+        )
+        payload = align_payload(repo, diff)
+        resolved = [
+            finding
+            for finding in payload["findings"]
+            if finding["code"] == "trace-spec-unresolved"
+        ]
+        assert not resolved, payload
+        assert payload["status"] != "fail", payload
+    
+        # Control: the same marker naming a document that exists under NEITHER root refuses.
+        bad = DIFF_FRAME.format(
+            row=TASK, spec="approval.xml#NO-SUCH-BLOCK", test_pointer=MARKER_TEST
+        )
+        payload = align_payload(repo, bad)
+        finding = next(
+            (f for f in payload["findings"] if f["code"] == "trace-spec-unresolved"), None
+        )
+>       assert finding is not None and finding["severity"] == "fail", payload
+E       AssertionError: {'checker': 'auger', 'counts': {'fail': 0, 'info': 0, 'warn': 1}, 'diff': {'added_lines': 1, 'binary_files': [], 'chan.../tasks.jsonl); the result is UNSCOPED, not a pass — the check cannot say this change matches any specification'}], ...}
+E       assert (None is not None)
+
+tests/test_row_approval_binding.py:597: AssertionError
+=========================== short test summary info ============================
+SKIPPED [1] tests/test_auger.py:9435: the 44-domain grid is not on this host: domain grid /mnt/ssd/tmp/pytest-of-kara/pytest-9062/test_answer_confirmation_names0 is not the canonical 44 domains (4.01-4.44): 0 file(s); missing ['4.01', '4.02', '4.03', '4.04', '4.05', '4.06', '4.07', '4.08', '4.09', '4.10', '4.11', '4.12', '4.13', '4.14', '4.15', '4.16', '4.17', '4.18', '4.19', '4.20', '4.21', '4.22', '4.23', '4.24', '4.25', '4.26', '4.27', '4.28', '4.29', '4.30', '4.31', '4.32', '4.33', '4.34', '4.35', '4.36', '4.37', '4.38', '4.39', '4.40', '4.41', '4.42', '4.43', '4.44']; unexpected none; duplicated none
+SKIPPED [1] tests/test_upgrade_path.py:228: end-to-end leg builds 3 venvs (~30s); set AUGER_UPGRADE_VERIFY_LIVE=1 to run scripts/upgrade-verify.sh for real
+SKIPPED [1] tests/test_spec_ingest.py:369: code-factory: upstream source drift past the manifest's recorded revision (corpus bound to f72dce5a1cc8869232c2993aad21eca5b455095b, live tree at b4374dd23a3f9e355ccc618c9017687079a8c69e); first containment break at code-factory/specs/ENVELOPE.md/CF-ENVELOPE-OK-IS-THE-VERDICT-STATUS-IS-TH-S003 — regenerate corpora/code-factory with scripts/ingest_markdown_specs.py to re-bind; the portable digest leg (test_shipped_block_digests_match_manifest) covered the shipped corpus's integrity here
+SKIPPED [1] tests/test_spec_ingest.py:369: auger-docs: upstream source drift past the manifest's recorded revision (corpus bound to 80598140eb510837586e43757415c6681cf5aed6, live tree at 2bae3e109f1db06da977390b35cc4b25ce8edecc); first containment break at docs/SPEC-CORPUS.md/AD-SPEC-CORPUS-PREAMBLE-S000 — regenerate corpora/auger-docs with scripts/ingest_markdown_specs.py to re-bind; the portable digest leg (test_shipped_block_digests_match_manifest) covered the shipped corpus's integrity here
+1 failed, 949 passed, 4 skipped in 1076.79s (0:17:56)
+exit_code=1

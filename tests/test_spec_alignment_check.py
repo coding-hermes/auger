@@ -498,6 +498,58 @@ def test_a_change_with_no_related_spec_is_unscoped_not_pass(tmp_path: Path) -> N
 
 
 # --------------------------------------------------------- AUG-120 AC-3 / PRD AC-9: the contract
+def test_a_marker_inside_a_test_string_is_data_not_a_claim(tmp_path: Path) -> None:
+    """AUG-187: quoting the marker in test/fixture data must not fail a clean diff.
+
+    The marker is a CLAIM only in trailer position. Before the fix this exact diff (the only added
+    line is a python test string) produced `trace-missing-field` findings and exit 1; the string is
+    DATA — it names no row and cites nothing a reader should resolve.
+    """
+    repo = build_repo(tmp_path)
+    fixture = repo / "tests" / "test_claim_like_fixture.py"
+    fixture.write_text(
+        "def test_document_mentions_the_marker():\n"
+        '    assert "ch:trace row=X spec=docs/SPEC-001-graph.md" in doc\n',
+        encoding="utf-8",
+    )
+    staged = run_git(repo, "add", "--", "tests/test_claim_like_fixture.py")
+    assert staged.returncode == 0, staged.stderr
+
+    code, out, err = run_cli(repo, staged_diff(repo))
+    assert code == 0, (code, out, err)
+    payload = payload_of(out)
+    assert payload["counts"]["fail"] == 0, payload["findings"]
+    assert codes(payload).isdisjoint(
+        {"trace-missing-field", "trace-missing-row", "trace-malformed"}
+    ), payload["findings"]
+
+
+def test_a_bare_marker_line_still_enforces_the_mandatory_fields(tmp_path: Path) -> None:
+    """AUG-187 AC4: narrowing marker POSITION must not weaken the mandatory-field rule.
+
+    A REAL bare marker line (no comment prefix) still claims, so a missing commit= is still a
+    `trace-missing-field` failure and the verb still exits 1.
+    """
+    repo = build_repo(tmp_path)
+    stage_append(repo, "tests/test_marker.py", "\nch:trace row=AUG-187\n")
+
+    code, out, err = run_cli(repo, staged_diff(repo))
+    assert code == 1, (code, out, err)
+    payload = payload_of(out)
+    assert payload["status"] == "fail", payload
+    finding = next(
+        (
+            f
+            for f in payload["findings"]
+            if f["code"] == "trace-missing-field" and "no commit=" in f["why"]
+        ),
+        None,
+    )
+    assert finding is not None, payload["findings"]
+    assert finding["severity"] == "fail", finding
+    assert "tests/test_marker.py" in finding["evidence"], finding
+
+
 @pytest.mark.parametrize(
     ("case", "marker_kwargs", "expected"),
     (
