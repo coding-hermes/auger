@@ -28,6 +28,15 @@ below the AUG-176 distilled baseline (7/12, evidence/AUG-176/06-recall-battery.m
 with every query measured and zero register failures. The live register+run itself
 stays the manual verification (evidence/AUG-204/), because a full-corpus register is
 a ~30-minute live-substrate operation that must not run inside the gate.
+
+AUG-204 measured why the first full-corpus reading was unstable: the corpus renders one
+normative section into several documents (7314 blocks hold 2668 distinct texts; the
+worst section repeats 192 times), so a top-5 counted per KEY ranked copies of a section
+as separate competitors and buried a target under its own text. The battery therefore
+measures a dedupe-first rank (`dedupe: content`): one entry per distinct text, and a hit
+is decided by the TARGET'S CONTENT, which is what "the corpus can answer this" means.
+The verdict refuses a report without that accounting, so the measurement cannot silently
+revert to counting duplicates.
 """
 
 from __future__ import annotations
@@ -66,6 +75,7 @@ RENDER_CLASSES = {"first-class", "handbook-unique"}
 DUPLICATE_CLASSES = {"duplicate-of-canonical", "duplicate-of-handbook"}
 
 ingest = importlib.import_module("ingest_markdown_specs")
+recall_battery = importlib.import_module("recall_battery")
 
 BATTERY_SCRIPT = REPO_ROOT / "scripts" / "auger-chd-battery.sh"
 
@@ -406,6 +416,13 @@ def test_battery_verdict_boundary(tmp_path):
                     "queries": queries,
                     "hits": hits,
                     "hit_rate": hits / queries if queries else 0.0,
+                    # AUG-204: the verdict refuses a report that is not dedupe-first, and
+                    # scores the full-coverage keyword leg (primary) while recording the
+                    # hybrid leg.
+                    "legs": ["keyword", "hybrid"],
+                    "primary_leg": "keyword",
+                    "leg_hits": {"keyword": hits, "hybrid": hits},
+                    "dedupe": "content",
                     "rows": rows,
                 }
             ]
@@ -482,3 +499,195 @@ def test_battery_verdict_boundary(tmp_path):
         timeout=60,
     )
     assert run.returncode != 0, "register failed_rows must FAIL the verdict"
+
+
+# ------------------------------------------------- dedupe-first rank (AUG-204)
+
+
+SECTION_TEXT = (
+    "### 6.4 The SEND state machine (complete)\n"
+    "**Plain-prose operation.** The sender enters SENT on dispatch and only leaves it\n"
+    "on an ACK or a terminal failure."
+)
+TWIN_A = "CHD-HANDBOOK-CHD32-BU-F300EE-6-4-THE-SEND-STATE-MACHINE-COM-S034"
+TWIN_B = "CHD-BUILD-SPEC-INTEGR-C91D19-6-4-THE-SEND-STATE-MACHINE-COM-S034"
+TARGET = "CHD-VOL-C-TOOLS-MESSAGING-AD-6-4-THE-SEND-STATE-MACHINE-COM-S034"
+
+
+def _row(key: str, text: str) -> dict:
+    return {
+        "key": f"/auger/AUG176-{PROJECT}/{key}",
+        "content": text,
+        "embedding_text": text,
+    }
+
+
+def test_dedupe_first_rank_counts_a_section_once_and_matches_its_content():
+    """The corpus renders one section into several documents; copies are not competitors."""
+    hits = [
+        _row(TWIN_A, SECTION_TEXT),
+        _row(TWIN_B, SECTION_TEXT.replace("\n", "  ")),  # same text, re-wrapped
+        _row(TARGET, SECTION_TEXT),  # the target's own copy
+        _row("CHD-OTHER-1-1-SOMETHING-ELSE-S001", "a genuinely different section"),
+    ]
+    # key-counting (AUG-176 accounting) would call the target rank 3 ...
+    assert recall_battery._rank(hits, TARGET) == 3
+    # ... while the dedupe-first accounting sees ONE copy of the section at rank 1
+    assert recall_battery._distinct_contents(hits) == [
+        TWIN_A,
+        "CHD-OTHER-1-1-SOMETHING-ELSE-S001",
+    ]
+    wanted = {" ".join(SECTION_TEXT.split())}
+    assert recall_battery._rank_deduped(hits, TARGET, wanted) == 1
+    # a hit is attributed to the TARGET's content even when a twin's key represents it
+    assert recall_battery._rank_deduped(hits, TARGET, wanted) <= 5
+
+
+def test_dedupe_first_rank_is_not_fooled_by_a_textless_row():
+    """Rows without content keep their key identity — they must not collapse into one."""
+    hits = [
+        {"key": f"/auger/AUG176-{PROJECT}/A-S001"},
+        {"key": f"/auger/AUG176-{PROJECT}/B-S002"},
+        {"key": f"/auger/AUG176-{PROJECT}/C-S003"},
+    ]
+    assert recall_battery._distinct_contents(hits) == ["A-S001", "B-S002", "C-S003"]
+    assert recall_battery._rank_deduped(hits, "C-S003") == 3
+
+
+def test_dedupe_first_rank_still_attributes_part_rows():
+    """An oversized block's PART row is the same block (AUG-176 AC3 round-trip)."""
+    hits = [
+        _row("CHD-HUGE-S001-P01", "part one"),
+        _row("CHD-HUGE-S001-P02", "part two"),
+    ]
+    assert recall_battery._rank_deduped(hits, "CHD-HUGE-S001") == 1
+
+
+def test_row_texts_splits_only_oversized_blocks():
+    small = "### 1.1 Agent\nA hierarchy participant."
+    assert recall_battery.row_texts(small) == [small]
+    assert recall_battery.row_texts("   \n  ") == []
+    big = "\n".join(f"line {i} " + "x" * 80 for i in range(400))
+    parts = recall_battery.row_texts(big)
+    assert len(parts) > 1, "an oversized block must split into bounded PART rows"
+    assert all(len(p) <= recall_battery.ROW_CHAR_BUDGET for p in parts)
+    assert "".join(parts).replace(" ", "").startswith("line0")
+
+
+def test_battery_check_reports_the_dedupe_first_ratio():
+    env = _script_env(strip_substrate=True)
+    run = _run_battery(["--check"], env, timeout=300)
+    assert run.returncode == 0, f"{run.stdout}\n{run.stderr}"
+    assert "distinct block texts:" in run.stdout, (
+        "--check must report how many blocks are distinct content, because that ratio "
+        "is what the dedupe-first rank competes on"
+    )
+
+
+def test_verdict_refuses_a_key_counted_report(tmp_path):
+    """A report without `dedupe: content` measured copies as competitors — it cannot pass."""
+    rows = [
+        {
+            "query": f"q{i}",
+            "target": f"T{i}",
+            "hit": True,
+            "rank": 1,
+            "distinct_in_window": 5,
+            "top5": [],
+        }
+        for i in range(BASELINE_QUERIES)
+    ]
+    report = tmp_path / "key-counted.json"
+    report.write_text(
+        json.dumps(
+            [
+                {
+                    "project": PROJECT,
+                    "queries": BASELINE_QUERIES,
+                    "hits": BASELINE_QUERIES,
+                    "hit_rate": 1.0,
+                    "rows": rows,
+                }
+            ]
+        ),
+        encoding="utf-8",
+    )
+    log = tmp_path / "clean.log"
+    log.write_text("all good\n", encoding="utf-8")
+    run = subprocess.run(
+        [
+            sys.executable,
+            str(REPO_ROOT / "scripts" / "auger_chd_battery.py"),
+            "--verdict",
+            str(report),
+            "--run-log",
+            str(log),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert run.returncode != 0, (
+        "a per-key (non-dedupe-first) report must FAIL the verdict"
+    )
+    assert "dedupe" in (run.stdout + run.stderr).lower()
+
+
+def test_verdict_refuses_a_hybrid_scored_report(tmp_path):
+    """The hybrid surface cannot see a 7490-key corpus — scoring it cannot pass."""
+    rows = [
+        {
+            "query": f"q{i}",
+            "target": f"T{i}",
+            "hit": True,
+            "rank": 1,
+            "distinct_in_window": 5,
+            "top5": [],
+        }
+        for i in range(BASELINE_QUERIES)
+    ]
+    report = tmp_path / "hybrid-scored.json"
+    report.write_text(
+        json.dumps(
+            [
+                {
+                    "project": PROJECT,
+                    "queries": BASELINE_QUERIES,
+                    "hits": BASELINE_QUERIES,
+                    "hit_rate": 1.0,
+                    "legs": ["hybrid"],
+                    "primary_leg": "hybrid",
+                    "leg_hits": {"hybrid": BASELINE_QUERIES},
+                    "dedupe": "content",
+                    "rows": rows,
+                }
+            ]
+        ),
+        encoding="utf-8",
+    )
+    log = tmp_path / "clean.log"
+    log.write_text("all good\n", encoding="utf-8")
+    run = subprocess.run(
+        [
+            sys.executable,
+            str(REPO_ROOT / "scripts" / "auger_chd_battery.py"),
+            "--verdict",
+            str(report),
+            "--run-log",
+            str(log),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert run.returncode != 0, "a hybrid-scored report must FAIL the verdict"
+    assert "keyword" in (run.stdout + run.stderr).lower()
+
+
+def test_battery_wrapper_asks_for_both_legs():
+    """The wrapper must score the full-coverage leg and still record the hybrid one."""
+    text = BATTERY_SCRIPT.read_text(encoding="utf-8")
+    assert "--legs keyword,hybrid" in text, (
+        "the wrapper must run the battery with `--legs keyword,hybrid`: the keyword leg "
+        "covers every registered row, the hybrid leg is recorded for comparison"
+    )

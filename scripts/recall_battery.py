@@ -13,8 +13,13 @@ register  every active block of each converted corpus becomes one memory row key
 
 run       >=10 realistic queries per project, each with a KNOWN target block; the search is
           auger's own recall surface (`recall()` -> the substrate's semantic search, scoped to
-          the project's key prefix); a query HITS when the target block is in the top-5. The
-          report is the AC3 table; a miss names the query so it can be re-chunked and re-run.
+          the project's key prefix); a query HITS when the target block is in the top-5.
+          AUG-204: the top-5 is counted over DISTINCT CONTENT, not distinct keys — the
+          shipped full corpus renders one normative section into several documents (7314
+          blocks hold 2668 distinct texts), so key-counting ranks copies of a section as
+          separate competitors and buries the target under its own text. The report carries
+          `dedupe: content` so the accounting is never implicit. The report is the AC3 table;
+          a miss names the query so it can be re-chunked and re-run.
 
 census    per-project `keys` / `rows` / `duplicate_keys` over the whole corpus prefix,
           derived ENTIRELY from paged read-backs (`GET /api/memories?namespace=auger&
@@ -350,15 +355,96 @@ def _distinct_keys(hits: list) -> list[str]:
     return keys
 
 
+def _content_key(hit: dict) -> str:
+    """The row's normalized content — the dedupe unit for ranking (AUG-204).
+
+    Whitespace-collapsed so re-wrapped copies of one section compare equal. A row that
+    carries no text returns `""`, which `_distinct_contents` treats as un-dedupable (the
+    key identity is kept): collapsing every text-less row into one entry would silently
+    shrink the window.
+    """
+    text = hit.get("content")
+    if not isinstance(text, str) or not text.strip():
+        text = hit.get("embedding_text")
+    if not isinstance(text, str):
+        return ""
+    return " ".join(text.split())
+
+
+def _distinct_contents(hits: list) -> list[str]:
+    """Distinct CONTENT units of `hits`, in substrate order, as block keys.
+
+    AUG-204: the shipped full corpus renders the same normative section into several
+    documents (canonical spec + handbook render + build-spec integration renders), so a
+    query's top rows are often N copies of ONE section — measured on the full CHD corpus:
+    7314 blocks hold only 2668 distinct texts, and the worst section repeats 192 times.
+    Ranking by key alone therefore counts copies of a section as separate competitors and
+    a target loses top-5 slots to its own text. The dedupe-first accounting collapses each
+    distinct text to its first appearance (the representative block key), so a rank
+    compares DIFFERENT content, never duplicates of the same content.
+
+    Rows carrying no text keep their key identity (see `_content_key`).
+    """
+    return [key for key, _text in _window(hits)]
+
+
+def _window(hits: list) -> list[tuple[str, str]]:
+    """`(block key, normalized content)` pairs, one per DISTINCT content, in substrate order."""
+    seen: set[str] = set()
+    out: list[tuple[str, str]] = []
+    for h in hits:
+        if not isinstance(h, dict):
+            continue
+        key = str(h.get("key", "")).rsplit("/", 1)[-1]
+        if not key:
+            continue
+        text = _content_key(h)
+        marker = f"content:{text}" if text else f"key:{key}"
+        if marker in seen:
+            continue
+        seen.add(marker)
+        out.append((key, text))
+    return out
+
+
+def _rank_in(window: list[str], target_block_id: str) -> int | None:
+    """1-based rank of `target_block_id` in an already-collapsed window, else None.
+
+    A PART row (`<target>-P01`) is the same block, so it counts at the block's rank.
+    """
+    for idx, key in enumerate(window, start=1):
+        if key == target_block_id or key.startswith(f"{target_block_id}-P"):
+            return idx
+    return None
+
+
+def _rank_deduped(
+    hits: list, target_block_id: str, target_texts: set[str] | None = None
+) -> int | None:
+    """Rank of the target's CONTENT in the dedupe-first window, else None.
+
+    A hit means "the target block's normative text was found in the top-K", so the content
+    decides it: the corpus renders one section into several documents, and which copy the
+    substrate happens to return first is an artifact of chunk order, not of retrieval. The
+    block key still matches directly (a copy that carries the target's own id, or any of
+    its PART rows); `target_texts` carries the texts the register would write for the
+    target block so its twins count at the same rank.
+    """
+    wanted = target_texts or set()
+    for idx, (key, text) in enumerate(_window(hits), start=1):
+        if key == target_block_id or key.startswith(f"{target_block_id}-P"):
+            return idx
+        if text and text in wanted:
+            return idx
+    return None
+
+
 def _rank(hits: list, target_block_id: str) -> int | None:
     """1-based rank of the target block among the DISTINCT keys of `hits`, else None.
 
     A PART row (`<target>-P01`) is the same block, so it counts at the block's rank.
     """
-    for idx, key in enumerate(_distinct_keys(hits), start=1):
-        if key == target_block_id or key.startswith(f"{target_block_id}-P"):
-            return idx
-    return None
+    return _rank_in(_distinct_keys(hits), target_block_id)
 
 
 def _hit(hits: list, target_block_id: str) -> bool:
@@ -375,38 +461,52 @@ def load_blocks(project: str) -> list[dict]:
     ]
 
 
+def row_texts(content: str) -> list[str]:
+    """The texts the register writes for one block: the block, or its bounded PARTs.
+
+    Very large sections (the director's generated manifest tables run to 340k chars) 500
+    the substrate's embed path, so they are split into bounded PART rows at line boundaries
+    — a hit on any part still round-trips to the block id (AC3), and no text is dropped.
+    A block can be ONE line of 340k characters, where a line boundary cannot split it, so a
+    still-oversized part is hard-split by character.
+
+    The measurement needs the SAME texts (`_rank_deduped` matches a target by content), so
+    both sides call this one helper — a split rule that drifted between register and run
+    would silently make every oversized target unmeasurable.
+    """
+    content = content.strip()
+    if not content:
+        return []
+    if len(content) <= ROW_CHAR_BUDGET:
+        return [content]
+    parts, current = [], ""
+    for line in content.splitlines(keepends=True):
+        if current and len(current) + len(line) > ROW_CHAR_BUDGET:
+            parts.append(current)
+            current = ""
+        current += line
+    if current.strip():
+        parts.append(current)
+    hard: list[str] = []
+    for part in parts:
+        for start in range(0, len(part), ROW_CHAR_BUDGET):
+            chunk = part[start : start + ROW_CHAR_BUDGET]
+            if chunk.strip():
+                hard.append(chunk)
+    return hard
+
+
 def register(project: str) -> dict:
     blocks = load_blocks(project)
     rows: list[tuple[str, str]] = []
     for block in blocks:
-        content = block["text"].strip()
-        if not content:
+        texts = row_texts(block["text"])
+        if not texts:
             continue
-        # Very large sections (the director's generated manifest tables run to 340k chars)
-        # 500 the substrate's embed path. Split them into bounded PART rows at line
-        # boundaries — a hit on any part still round-trips to the block id (AC3), and no
-        # text is dropped.
-        if len(content) <= ROW_CHAR_BUDGET:
-            rows.append((project_key(project) + block["id"], content))
+        if len(texts) == 1:
+            rows.append((project_key(project) + block["id"], texts[0]))
             continue
-        parts, current = [], ""
-        for line in content.splitlines(keepends=True):
-            if current and len(current) + len(line) > ROW_CHAR_BUDGET:
-                parts.append(current)
-                current = ""
-            current += line
-        if current.strip():
-            parts.append(current)
-        # A block can be ONE line of 340k characters (generated manifest tables); a line
-        # boundary cannot split it, so any still-oversized part is hard-split by character.
-        hard: list[str] = []
-        for part in parts:
-            for start in range(0, len(part), ROW_CHAR_BUDGET):
-                chunk = part[start : start + ROW_CHAR_BUDGET]
-                if chunk.strip():
-                    hard.append(chunk)
-        parts = hard
-        for idx, part in enumerate(parts, start=1):
+        for idx, part in enumerate(texts, start=1):
             rows.append((f"{project_key(project)}{block['id']}-P{idx:02d}", part))
     # AUG-181, idempotence by read-back: a memory write APPENDS (there is no upsert and
     # no DELETE route for a row), so a plain re-run doubles the namespace. Read back the
@@ -505,56 +605,140 @@ def resolve_targets(project: str, queries: list[tuple[str, str | None]]) -> list
     return resolved
 
 
-def run_battery(project: str, queries: list[dict]) -> dict:
+def keyword_hits(
+    project: str, query: str, limit: int = CANDIDATE_ROWS, timeout: int = 180
+) -> list:
+    """Rows from the substrate's FULL-COVERAGE keyword leg (`?contains=`), prefix-scoped.
+
+    AUG-204: `auger.recall()` is the hybrid surface, and its semantic leg ranks only the
+    NEWEST `limit*10` (capped 1000) rows of the prefix (duckbrain recall.ts:459 +
+    queries.ts DEFAULT_ORDER_BY). On the shipped full corpus that is 1000 rows out of a
+    7490-key prefix, so ~87% of the corpus can never be ranked by that leg and the
+    surface's hit rate measures the substrate's window rather than the corpus. The
+    keyword leg is BM25 over the whole rebuilt FTS sidecar — every registered row — so it
+    is the surface that can answer "does the full corpus answer this question".
+    Fail closed: a non-200 is the substrate refusing, never an empty store (AUG-075).
+    """
+    prefix = quote(project_key(project), safe=auger._QUERY_VALUE_SAFE)
+    ns = auger.url_seg(NAMESPACE)
+    st, body, _ = auger.db(
+        f"/api/memories?namespace={ns}&prefix={prefix}"
+        f"&contains={quote(query)}&limit={limit}",
+        timeout=timeout,
+    )
+    if st != 200:
+        raise auger.substrate_read_failure(NAMESPACE, "keyword read", st, body)
+    items = body.get("items", []) if isinstance(body, dict) else []
+    return [item for item in items if isinstance(item, dict)]
+
+
+#: The measurement legs. `hybrid` is the AUG-176 surface (`auger.recall` -> semantic +
+#: keyword fusion); `keyword` is the full-coverage FTS leg (see `keyword_hits`).
+LEGS = ("hybrid", "keyword")
+
+
+def run_battery(
+    project: str, queries: list[dict], legs: tuple[str, ...] = ("hybrid",)
+) -> dict:
+    """Run the queries over `legs`; the FIRST leg is the primary one the report scores.
+
+    AUG-204: the CHD battery asks for `("keyword", "hybrid")` — the full-coverage leg is
+    primary because the hybrid leg cannot see most of a 7490-key corpus, and the hybrid
+    number is still measured and recorded so a change on that surface is visible.
+    """
+    unknown = [leg for leg in legs if leg not in LEGS]
+    if unknown:
+        raise SystemExit(f"run_battery: unknown leg(s) {unknown}; known: {list(LEGS)}")
+    if not legs:
+        raise SystemExit("run_battery: at least one leg is required")
     hits = 0
     rows = []
     project_prefix = key_prefix(project)
+    leg_hits = {leg: 0 for leg in legs}
+    # AUG-204: a hit is decided by CONTENT, so the target block's own texts (exactly as the
+    # register would write them) travel with the query — the corpus renders one section into
+    # several documents, and any copy may be the one the substrate returns first.
+    target_texts = {
+        block["id"]: {" ".join(t.split()) for t in row_texts(block["text"])}
+        for block in load_blocks(project)
+    }
     for entry in queries:
-        found = []
-        for attempt in range(3):
-            try:
-                # the first recall of a process pays the provider round-trip (~20s); a
-                # 60s default has timed out under host load, and a transport timeout is
-                # NOT an empty store (AUG-075) — retry, then record the failure.
-                found = auger.recall(
-                    NAMESPACE,
-                    entry["query"],
-                    CANDIDATE_ROWS,
-                    project_id=f"{project_prefix}-{project}",
-                    timeout=180,
-                )
-                break
-            except Exception as exc:
-                if attempt == 2:
-                    print(
-                        f"  query FAILED after retries: {entry['query']!r}: {exc}",
-                        file=sys.stderr,
-                        flush=True,
-                    )
-                else:
-                    time.sleep(5)
-        distinct = _distinct_keys(found)
-        rank = _rank(found, entry["target"])
-        hit = rank is not None and rank <= TOP_K
-        hits += hit
-        rows.append(
-            {
-                "query": entry["query"],
-                "target": entry["target"],
+        wanted = target_texts.get(entry["target"], set())
+        measured: dict[str, dict] = {}
+        for leg in legs:
+            found = []
+            for attempt in range(3):
+                try:
+                    # the first recall of a process pays the provider round-trip (~20s); a
+                    # 60s default has timed out under host load, and a transport timeout is
+                    # NOT an empty store (AUG-075) — retry, then record the failure.
+                    if leg == "keyword":
+                        found = keyword_hits(project, entry["query"])
+                    else:
+                        found = auger.recall(
+                            NAMESPACE,
+                            entry["query"],
+                            CANDIDATE_ROWS,
+                            project_id=f"{project_prefix}-{project}",
+                            timeout=180,
+                        )
+                    break
+                except Exception as exc:
+                    if attempt == 2:
+                        print(
+                            f"  query FAILED after retries: {entry['query']!r}: {exc}",
+                            file=sys.stderr,
+                            flush=True,
+                        )
+                    else:
+                        time.sleep(5)
+            distinct = _distinct_contents(found)
+            rank = _rank_deduped(found, entry["target"], wanted)
+            hit = rank is not None and rank <= TOP_K
+            leg_hits[leg] += hit
+            measured[leg] = {
                 "hit": hit,
-                # rank among DISTINCT blocks (None = the target was not in the window at all)
                 "rank": rank,
                 "distinct_in_window": len(distinct),
                 "top5": distinct[:TOP_K],
+                "rows_returned": len(found),
             }
-        )
-    return {
+        primary = measured[legs[0]]
+        hits += primary["hit"]
+        row = {
+            "query": entry["query"],
+            "target": entry["target"],
+            "hit": primary["hit"],
+            # rank among DISTINCT CONTENT units (None = the target was not in the
+            # window at all). AUG-204: the unit is content, not key — the corpus
+            # renders one section into several documents and counting copies as
+            # separate competitors measured the renderer's duplication, not recall.
+            "rank": primary["rank"],
+            "distinct_in_window": primary["distinct_in_window"],
+            "top5": primary["top5"],
+            "legs": measured,
+        }
+        if len(legs) > 1:
+            # Flat mirrors for the secondary legs so a consumer can diff them without
+            # walking the nested map.
+            for leg in legs[1:]:
+                row[f"{leg}_rank"] = measured[leg]["rank"]
+                row[f"{leg}_hit"] = measured[leg]["hit"]
+        rows.append(row)
+    report = {
         "project": project,
         "queries": len(rows),
         "hits": hits,
         "hit_rate": round(hits / len(rows), 4) if rows else 0.0,
+        "legs": list(legs),
+        "primary_leg": legs[0],
+        "leg_hits": leg_hits,
+        # The accounting is part of the measurement: a consumer must be able to tell a
+        # dedupe-first rank from a per-key one (AUG-204).
+        "dedupe": "content",
         "rows": rows,
     }
+    return report
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -568,7 +752,18 @@ def main(argv: list[str] | None = None) -> int:
         "--project", default=None, help="one project (default: all three)"
     )
     parser.add_argument("--out", default=None, help="write the run report JSON here")
+    parser.add_argument(
+        "--legs",
+        default="hybrid",
+        help=(
+            "comma-separated measurement legs, FIRST is the primary one the report "
+            f"scores (known: {','.join(LEGS)}; default: hybrid — the AUG-176 surface). "
+            "The full-corpus battery asks for keyword,hybrid because the hybrid leg's "
+            "semantic candidate pool is capped to the newest rows of a large prefix."
+        ),
+    )
     args = parser.parse_args(argv)
+    legs = tuple(part.strip() for part in args.legs.split(",") if part.strip())
     projects = [args.project] if args.project else sorted(QUERIES)
     if args.action == "register":
         for project in projects:
@@ -582,13 +777,16 @@ def main(argv: list[str] | None = None) -> int:
     reports = []
     for project in projects:
         resolved = resolve_targets(project, QUERIES[project])
-        reports.append(run_battery(project, resolved))
+        reports.append(run_battery(project, resolved, legs=legs))
     report_text = json.dumps(reports, indent=2)
     for report in reports:
         print(
             f"{report['project']}: {report['hits']}/{report['queries']} "
-            f"hit rate {report['hit_rate']:.0%}"
+            f"hit rate {report['hit_rate']:.0%} ({report['primary_leg']} leg)"
         )
+        for leg, leg_hit in report["leg_hits"].items():
+            if leg != report["primary_leg"]:
+                print(f"  {leg} leg: {leg_hit}/{report['queries']}")
     if args.out:
         Path(args.out).write_text(report_text + "\n", encoding="utf-8")
     return 0

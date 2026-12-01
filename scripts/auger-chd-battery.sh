@@ -67,8 +67,8 @@ echo "== corpus preflight =="
 echo "== register (full corpus; appends one row per block, ~30 min) =="
 "$PY" "$RECALL_BATTERY" register --project "$PROJECT" >"$REG_REPORT" 2>>"$RUN_LOG" || die "register failed — see $RUN_LOG"
 
-echo "== run (AUG-176 queries over the full corpus) =="
-"$PY" "$RECALL_BATTERY" run --project "$PROJECT" --out "$RUN_REPORT" >>"$RUN_LOG" 2>&1 || die "battery run failed — see $RUN_LOG"
+echo "== run (AUG-176 queries over the full corpus; keyword leg primary, hybrid recorded) =="
+"$PY" "$RECALL_BATTERY" run --project "$PROJECT" --legs keyword,hybrid --out "$RUN_REPORT" >>"$RUN_LOG" 2>&1 || die "battery run failed — see $RUN_LOG"
 
 grep -E "^[a-z-]+: [0-9]+/[0-9]+ hit rate" "$RUN_LOG" | tail -1 || true
 
