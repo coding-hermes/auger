@@ -715,7 +715,8 @@ def test_blocks_header_edges_invert_to_dependson(tmp_path):
     # The edge target is a REAL block of the corpus: the upstream preamble exists as a
     # section whose id equals the depends-on token.
     downstream_ids = {
-        block.get("id") for block in ET.parse(str(downstream)).findall(f".//{NS}section")
+        block.get("id")
+        for block in ET.parse(str(downstream)).findall(f".//{NS}section")
     }
     assert "FIX-SPEC-AA-02-DOWNSTREAM-PREAMBLE-S000" in downstream_ids
     downstream_manifest = [
@@ -774,9 +775,8 @@ def test_non_spec_sources_are_not_edge_endpoints(tmp_path):
     # and no document's preamble points at the architecture preamble
     for document in manifest["documents"]:
         for block in document["blocks"]:
-            emitted = (
-                'depends-on="FIX-ARCHITECTURE-PREAMBLE-S000"'
-                in (document.get("blocks_depends", {}).get("depends_on_targets") or ())
+            emitted = 'depends-on="FIX-ARCHITECTURE-PREAMBLE-S000"' in (
+                document.get("blocks_depends", {}).get("depends_on_targets") or ()
             )
             assert not emitted
 
@@ -855,7 +855,11 @@ def test_canopy_shipped_blocks_are_verbatim_source_spans():
 def test_canopy_shipped_dependson_edges_resolve_with_no_dangling_refs():
     """AC1: every emitted depends-on target is a real block id of the corpus."""
     manifest = json.loads((AUG177_CORPUS / "manifest.json").read_text(encoding="utf-8"))
-    all_ids = {block["id"] for document in manifest["documents"] for block in document["blocks"]}
+    all_ids = {
+        block["id"]
+        for document in manifest["documents"]
+        for block in document["blocks"]
+    }
     emitted = 0
     for document in manifest["documents"]:
         tree = ET.parse(str(AUG177_CORPUS / document["document"]))
@@ -877,7 +881,11 @@ def test_canopy_shipped_dependson_edges_resolve_with_no_dangling_refs():
 def test_canopy_recall_query_targets_all_resolve():
     """AC3: every hermes-canopy query names a block id that really exists."""
     manifest = json.loads((AUG177_CORPUS / "manifest.json").read_text(encoding="utf-8"))
-    all_ids = {block["id"] for document in manifest["documents"] for block in document["blocks"]}
+    all_ids = {
+        block["id"]
+        for document in manifest["documents"]
+        for block in document["blocks"]
+    }
     queries = recall_battery.QUERIES.get("hermes-canopy")
     assert queries and len(queries) >= 10
     for query, target in queries:
@@ -885,3 +893,27 @@ def test_canopy_recall_query_targets_all_resolve():
     # the key prefix must be the AUG-177 one, not the AUG-176 shared prefix
     assert recall_battery.project_key("hermes-canopy").startswith("/auger/AUG177-")
     assert recall_battery.project_key("code-factory").startswith("/auger/AUG176-")
+
+
+def test_all_recall_battery_targets_resolve_against_shipped_corpora():
+    """Every query target of EVERY project must exist in the shipped corpus.
+
+    AUG-181: `run` resolves all targets up front and exits on the first unknown one, so a
+    corpus regeneration that renumbers a section turns the whole battery into a single
+    `SystemExit` and no hit rates at all — which is exactly what happened when the
+    auger-docs corpus was regenerated after the SPEC-003 rewrite (a86d606/c529571) and
+    AD-SPEC-003-XML-SPECS-REFUSAL-CONTRACT moved from -S005 to -S013. The hermes-canopy
+    twin above covered only its own project; this pins the shared list too, through
+    `load_blocks` — the same active-block view `resolve_targets` resolves against.
+    """
+    for project, queries in recall_battery.QUERIES.items():
+        manifest = REPO_ROOT / "corpora" / project / "manifest.json"
+        assert manifest.exists(), f"{project}: shipped manifest missing ({manifest})"
+        active_ids = {block["id"] for block in recall_battery.load_blocks(project)}
+        assert active_ids, f"{project}: no active blocks loaded from the shipped corpus"
+        assert queries, f"{project}: no queries"
+        for query, target in queries:
+            assert target in active_ids, (
+                f"{project}: query {query!r} names unknown target {target} — the corpus "
+                f"was regenerated; repoint the target at the same section's new block id"
+            )

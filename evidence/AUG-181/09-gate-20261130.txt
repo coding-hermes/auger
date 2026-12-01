@@ -1,0 +1,50 @@
+AUG-181 — gate / pre-commit guard evidence (2026-11-30)
+
+The commit guard for this repo IS the whole gate: `.gitreins/config.yaml`
+`test_command: DUCKBRAIN_URL=http://127.0.0.1:3000 bash tests/gate.sh`
+(py_compile + ruff + pytest + the live smoke arm), with `test_mode: full`, so the
+staged commit runs the full battery. Every number below is from a real guard run
+against this worktree's staged tree.
+
+Run 1 — guard log .gitreins/logs/guard-20261201T013719.697864Z.log (commit refused)
+
+  Tier 1 Guards: FAIL  (test mode: full, scope: staged (index))
+    OK secrets        — clean (gitleaks + builtin cross-check)
+    X  lint           — 1 file would be reformatted, 1 file already formatted
+    OK tests (full)   — the full gate passed
+    OK spec_alignment
+    W  auger spec align — status=warn, scope=unscoped (no corpus block scopes the
+       changed paths; a warn, not a fail)
+
+  ruff format --check: 1 file(s) would be reformatted — run `ruff format tests/test_spec_ingest.py`
+  Would reformat: tests/test_spec_ingest.py
+  1 file would be reformatted, 1 file already formatted
+
+So the gate's TESTS arm was green on this tree; the commit was refused only by the
+formatter arm. Fixed with the repo's own formatter (`ruff 0.15.22`, the same binary the
+guard resolves from PATH), then re-verified rather than assumed:
+
+  $ ruff format tests/test_spec_ingest.py
+  1 file reformatted
+  $ ruff format --check scripts/recall_battery.py tests/test_spec_ingest.py
+  2 files already formatted
+  $ ruff check scripts/recall_battery.py tests/test_spec_ingest.py
+  All checks passed!
+  $ .venv/bin/python -m pytest -q tests/test_spec_ingest.py
+  30 passed, 2 skipped in 21.19s
+
+Note on the reformat: the current ruff release reformats four PRE-EXISTING blocks in
+tests/test_spec_ingest.py (comprehension wrapping at :715, :775, :855, :877), i.e. the
+file is not clean under 0.15.22 at HEAD either — formatter-version drift, not damage
+from this change. It is formatting-only (hunks are line-wrapping; the suite above is
+green with unchanged assertions), and it is confined to the one test file this row
+already edits, because the guard grades the WHOLE staged file rather than the diff.
+
+A like-for-like pytest leg could not be completed in a first attempt: the suite's
+cross-process substrate lock (`flock` on /tmp/auger-pytest-substrate.lock) is taken
+with a BLOCKING call and no timeout kill by design, and four sibling auger workers
+were running their own full suites on this host, so that leg sat in
+`locks_lock_inode_wait` with 0s CPU. The guard run quoted above is the one that
+actually executed (its tests arm reports `tests (full)`), and the blocked attempt was
+killed rather than left to burn the arm budget — recorded here so the red is not
+mistaken for a code failure.
