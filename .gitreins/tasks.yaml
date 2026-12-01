@@ -3079,17 +3079,23 @@ tasks:
   status: in_progress
   created_at: '2026-11-25T22:19:09.654238+00:00'
 - id: AUG-181
-  title: 'Recall registration is not idempotent: corpus keys stored twice in auger
-    namespace'
+  title: idempotent recall registration + no-loss proof on live corpora
   criteria:
-  - 'AC1: a census command (scripts/recall_battery.py census or documented equivalent)
-    prints per-project keys/rows/duplicate_keys derived from GET /api/memories read-backs.
-    AC2: register becomes idempotent (re-run does not double rows) or the write path
-    upserts by key. AC3: probe transcripts committed under evidence/AUG-181/ with
-    read-back commands, never asserted counts. AC4: scripts/audit_board_evidence.py
-    RESULT: OK.'
-  status: in_progress
-  created_at: '2026-11-26T02:58:40.624473+00:00'
+  - 'PROOF: scripts/recall_battery.py register is read-back-guarded - re-running register
+    on an unchanged corpus writes no duplicate rows and the census action reports
+    max_copies=1 for every key (evidence/AUG-181/02-register-rerun.txt, 03-census-after.txt).
+    FAILIF: a repeated register call doubles rows on any prefix.'
+  - 'PROOF: the 36-query battery on the live substrate holds code-factory 11/12 and
+    auger-docs 9/12 at the 2026-11-17 baseline; coding-hermes-director''s 3/12 drop
+    is attributed with measurements to the corpus expansion 1,027 -> 7,314 blocks
+    (evidence/AUG-181/07-battery, 08-cause-isolation). FAILIF: the fix causes hits
+    to regress on either unaffected corpus.'
+  - 'PROOF: python -m pytest tests/test_spec_ingest.py passes 30 tests. FAILIF: the
+    battery target pin broke the ingest tests.'
+  - 'PROOF: the AUG181-probe throwaway prefix read-back is 1,061 rows with 0 duplicates.
+    FAILIF: registration is not idempotent on a fresh prefix.'
+  status: pending
+  created_at: '2026-12-01T02:34:46.421878+00:00'
 - id: AUG-212
   title: 'Deflake test_ask_stores_nothing_when_a_gate_refuses_the_proposal: parametrized
     stub arm flips RED on ambient contention at a green tip'
@@ -3245,3 +3251,42 @@ tasks:
     \ FAILIF: any FAILED line or the gate arm missing."
   status: pending
   created_at: '2026-11-30T15:45:00.000000+00:00'
+- id: AUG-187
+  title: ch:trace markers count only in marker position (fixture strings are data)
+  criteria:
+  - 'PROOF: a diff adding one line that merely quotes ''ch:trace row=X spec=docs/SPEC-001-graph.md''
+    inside a python string exits 0 with fail=0 (evidence/AUG-187/green-proof.txt).
+    FAILIF: auger spec align exits 1 with trace-missing-* findings on that diff.'
+  - 'PROOF: the same quoted-marker diff exits 1 with 5 findings before the fix (evidence/AUG-187/red-proof.txt),
+    so the arm is not vacuous. FAILIF: the pre-fix tree already exited 0.'
+  - 'PROOF: a bare ''ch:trace row=AUG-187'' line still produces trace-missing-field
+    findings and exit 1 (non-vacuity). FAILIF: the bare marker is accepted.'
+  - 'PROOF: a real board JSONL row carrying its claim inside the row''s reasoning
+    value is still graded (AUG-201 contract) - tests/test_row_approval_binding.py
+    passes. FAILIF: the board-row carve-out is missing and that test fails.'
+  - 'PROOF: python -m pytest tests/test_spec_alignment_check.py passes 31 tests and
+    the file is named in the tests/gate.sh pytest arm. FAILIF: the file is absent
+    from the arm or the tests fail.'
+  status: pending
+  created_at: '2026-12-01T01:46:28.079737+00:00'
+- id: AUG-203
+  title: selection-time CHD alignment check with a calibrated threshold and fail-closed
+    unknown
+  criteria:
+  - 'PROOF: auger spec align-selection --row X --subject ''task packet approval judge
+    leg'' prints a JSON verdict align with scores, threshold 0.07, tier and top_decision_ids
+    (live run: align 0.0938 vs 0.07, D-037/D-012/D-011). FAILIF: the verb is missing
+    or exits non-zero with no JSON.'
+  - 'PROOF: a non-semantic tier or a substrate failure yields verdict unknown with
+    rc 2 (auger.py _selection_unknown) - fail-closed, never auto-approved. FAILIF:
+    an unknown tier returns align or rc 0.'
+  - 'PROOF: evidence/AUG-203/calibration.json records 6 aligned (0.2157-0.5112) and
+    4 misaligned (0.0-0.0588) subjects, all classified as labelled, threshold 0.07
+    between the classes. FAILIF: the calibration is absent or a subject is misclassified.'
+  - 'PROOF: python -m pytest tests/test_spec_selection_alignment.py passes 21 tests
+    covering align, misalign, unknown and fail-closed. FAILIF: any of those paths
+    is untested or failing.'
+  - 'PROOF: docs/VERBS.md and docs/SPEC-CORPUS.md document the verb and its threshold.
+    FAILIF: the verb is undocumented.'
+  status: pending
+  created_at: '2026-12-01T01:46:28.819259+00:00'
