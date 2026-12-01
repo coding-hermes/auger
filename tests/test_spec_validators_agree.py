@@ -77,6 +77,10 @@ EXPECTED = {
     "invalid/schema-version": "unsupported-schema-version",
     "invalid/stale-test-obligation": "invalid-spec-graph",
     "invalid/unresolved-reference": "unresolved-reference",
+    # AUG-168: the selection-skip corpus. A selection over it skips zz-broken.xml (AUG-146) and the
+    # refusal now NAMES that file; the corpus-wide verbs are the other half of the contract and must
+    # still refuse it as plain `invalid-xml`, naming the same document.
+    "selection-skip": "invalid-xml",
 }
 
 

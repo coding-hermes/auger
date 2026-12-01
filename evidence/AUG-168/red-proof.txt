@@ -1,0 +1,70 @@
+AUG-168 RED PROOF — a selection-scoped refusal misattributes an edge into a SKIPPED document
+===============================================================================================
+Captured 2026-11-30 in this worktree (/home/kara/worktrees/auger-AUG-168, branch wt/AUG-168).
+Interpreter: .venv/bin/python 3.14.5, PATH=$PWD/.venv/bin:$PATH.
+
+"RED" is proven TWO ways:
+  1. the AC1 command against the BASE commit's auger.py (git archive baabf5a) — the refusal never
+     names the skipped file;
+  2. the NEW regression test run against that same BASE auger.py — it fails on the exact assertion.
+
+Fixture (author of the corpus; no loader/validator change needed to exhibit the defect):
+  tests/fixtures/xml/selection-skip/aa-selection.xml  well-formed; W-REQ-1 declares
+                                                     depends-on="W-REQ-2"
+  tests/fixtures/xml/selection-skip/zz-broken.xml     NOT well-formed (unclosed <requirement>);
+                                                     W-REQ-2 is authored here as text only, so the
+                                                     selection-scoped loader skips the file (AUG-146)
+
+------------------------------------------------------------------------------
+1. RED: AC1 command on BASE auger.py (git archive baabf5a)
+------------------------------------------------------------------------------
+$ cd /home/kara/.hermes/cache/scratch/aug168-redcheck-1375050   # base tree + this fixture
+$ PATH=$PWD/.venv/bin:$PATH python3 auger.py spec list tests/fixtures/xml/selection-skip --id W-REQ-1
+spec error (unresolved-reference): W-REQ-1 depends-on=W-REQ-2 (no block with that id)
+exit=2
+
+  DEFECT: exit code is the right one (2) and the code is the right one (unresolved-reference), but the
+  detail claims the id does not exist. The truth is that zz-broken.xml was SKIPPED as unreadable and
+  may well hold W-REQ-2 — the raw bytes of that file do name it. The author is sent hunting a typo.
+
+  The corpus-wide verdict on the same corpus (must stay UNCHANGED by this fix, AC2):
+$ python3 auger.py spec validate tests/fixtures/xml/selection-skip
+spec error (invalid-xml): zz-broken.xml: mismatched tag: line 12, column 2
+exit=2
+
+------------------------------------------------------------------------------
+2. RED: the new regression test on BASE auger.py
+------------------------------------------------------------------------------
+$ cd /home/kara/.hermes/cache/scratch/aug168-redcheck-1375050   # base auger.py + the NEW test file
+$ python3 -m pytest tests/test_xml_specs.py -q -k "skipped_document or nothing_skipped"
+FAILED tests/test_xml_specs.py::test_a_selection_refusal_names_the_skipped_document_that_could_hold_the_edge
+1 failed, 1 passed, 61 deselected, 2 warnings in 0.76s
+
+    code, out, err = run_spec("list", str(SELECTION_SKIP), "--id", "W-REQ-1")
+    assert code == 2, (out, err)
+    assert out == "", f"the refusal wrote stdout: {out!r}"
+    assert "spec error (unresolved-reference)" in err, err
+    assert "W-REQ-1 depends-on=W-REQ-2" in err, err
+>   assert "zz-broken.xml" in err, err
+E   AssertionError: spec error (unresolved-reference): W-REQ-1 depends-on=W-REQ-2 (no block with that id)
+E
+E   assert 'zz-broken.xml' in 'spec error (unresolved-reference): W-REQ-1 depends-on=W-REQ-2 (no block with that id)\n'
+
+  The other test in the pair (test_an_unresolved_edge_with_nothing_skipped_keeps_the_plain_refusal)
+  PASSES on base by design: it pins the message that must NOT change when nothing was skipped.
+
+------------------------------------------------------------------------------
+3. GREEN (post-fix, this worktree)
+------------------------------------------------------------------------------
+$ PATH=$PWD/.venv/bin:$PATH python3 auger.py spec list tests/fixtures/xml/selection-skip --id W-REQ-1
+spec error (unresolved-reference): W-REQ-1 depends-on=W-REQ-2 (no block with that id); 1 unreadable document skipped by this selection could hold it: zz-broken.xml [invalid-xml]
+exit=2
+
+$ PATH=$PWD/.venv/bin:$PATH python3 auger.py spec validate tests/fixtures/xml/selection-skip
+spec error (invalid-xml): zz-broken.xml: mismatched tag: line 12, column 2
+exit=2
+
+$ PATH=$PWD/.venv/bin:$PATH python3 auger.py spec list tests/fixtures/xml/invalid/unresolved-reference --id AUG-BROKEN-001
+spec error (unresolved-reference): AUG-BROKEN-001 depends-on=AUG-MISSING-999 (no block with that id)
+exit=2
+  (nothing skipped -> the plain message is byte-identical to the base behaviour)
