@@ -210,8 +210,7 @@ def main() -> int:  # noqa: PLR0915 - a probe, one linear narrative
     say(f"obligation {OB_ID} named on the verdict: {named}")
     say(f"auger evidence: test_results={json.dumps(evidence.get('test_results'), ensure_ascii=False)}")
     say(f"run_id={judge.get('run_id')} verdict_path={verdict_path}")
-    dest = copy_run(repo, judge["run_id"], "misaligned-fixture")
-    sh(["git", "add", "--", str(dest.relative_to(REPO))], cwd=REPO)
+    copy_run(repo, judge["run_id"], "misaligned-fixture")
     misaligned_ok = done.returncode == 3 and passed is False and named
 
     # ---- arm 2: the CORRUPT packet (spec block stale AFTER emit).
@@ -239,8 +238,7 @@ def main() -> int:  # noqa: PLR0915 - a probe, one linear narrative
     say(f"tier1-only degradation (auger_packet stage present, no tier2): {degraded}")
     say(f"stage summary: {unresolved}")
     say(f"run_id={judge.get('run_id')} verdict_path={verdict_path}")
-    dest = copy_run(repo, judge["run_id"], "negative-corrupt")
-    sh(["git", "add", "--", str(dest.relative_to(REPO))], cwd=REPO)
+    copy_run(repo, judge["run_id"], "negative-corrupt")
     corrupt_ok = done.returncode == 3 and passed is False and degraded
 
     # ---- arm 3: the record path on a BYTE-COPY of the real board (uses the REAL AC5 run).
@@ -288,7 +286,6 @@ def main() -> int:  # noqa: PLR0915 - a probe, one linear narrative
     (EVIDENCE / "02-probe-fixture-judges.txt").write_text(
         "\n".join(transcript) + "\n", encoding="utf-8"
     )
-    sh(["git", "add", "evidence/AUG-202/02-probe-fixture-judges.txt"], cwd=REPO)
     if not (misaligned_ok and corrupt_ok and record_ok):
         return 1
     return 0
