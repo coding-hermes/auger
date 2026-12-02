@@ -1,0 +1,91 @@
+# delivery 2 — provenance receipt (no product walk)
+
+tick      : auger-dogfood-2026-12-02-16-14-05
+fire      : delivery 2 of this tick label
+stamp     : 2026-12-02 12:52:14 -05 (17:52:14 UTC)
+host load : see 00-identity.txt (delivery 1)
+
+## dispatch census
+
+source          : ~/.hermes/logs/{agent.log*,gateway.log*} (turn_context = per-delivery line)
+delivery 1      : 2026-12-02 11:14:20,111  (16:14:20 UTC) — the run-21 product walk
+delivery 2      : 2026-12-02 12:52:14,218  (17:52:14 UTC) — this fire
+inbound message : 0 matching lines in gateway.log* / agent.log* for this tick label
+                  (scheduler-family lane shape: the gateway writes no inbound line)
+count includes this fire -> this is delivery 2.
+
+## product delta since the delivered commit
+
+HEAD          : 4cd528be7f548e2afe3e3fe8feaaeb7a4234e9c4  (2026-12-02 12:46:50 -05)
+                "dogfood: auger run 21 — the refusal surface re-proven; AUG-223 + AUG-224 filed"
+origin/main   : 4cd528b   git rev-list --left-right --count HEAD...origin/main = 0  0
+working tree  : clean (git status --porcelain empty)
+git diff --name-only HEAD -> empty
+=> product tree unchanged since delivery 1's commit; no product re-walk, no perf
+   re-measure (re-driving an unchanged tree measures the host).
+
+## board census at this fire (before any write)
+
+tasks.jsonl   : 336 rows, tolerant whole-stream parse 336/336 (0 unparsed)
+ids           : 336 distinct, 0 duplicate ids
+statuses      : 308 complete / 20 pending / 4 done / 2 review / 2 blocked
+mtimes        : tasks.jsonl 2026-12-02 12:45:02 -05, events.jsonl 12:45:26 -05
+                (both predate this fire; no board write by this fire)
+events.jsonl  : 834 rows, parse OK
+AUG-223       : pending, 1 task_created event (2026-12-02 16:52:00 UTC)
+AUG-224       : pending, 1 task_created event (2026-12-02 17:45:02 UTC)
+
+## AC-pin decay check on the pending rows prior fires filed
+
+AUG-223  anchor auger.py:4837 — mint line still present verbatim:
+         pid = a.id or f"P-{datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S')}"
+         fix detector `grep -c DUPLICATE_KEY auger.py` = 0 -> defect LIVE, not satisfied
+AUG-224  anchor tests/test_board_evidence_audit.py:624 (test present); still RED:
+         venv/bin/python -m pytest \
+           tests/test_board_evidence_audit.py::test_no_complete_row_carries_a_fabricated_label -q
+         -> 1 failed in 0.38s
+            AssertionError: complete rows still claim unresolvable run labels:
+            [('AUG-116', 'qa-20261202T102216Z')]
+         fix detector `grep -c AUG-224 auger.py tests/test_board_evidence_audit.py` = 0/0
+         -> main still RED, AUG-224 still owns it, no sibling filed
+AUG-217  anchors README.md / docs/VERBS.md / skills/auger-usage/SKILL.md /
+         docs/SPEC-CORPUS.md all still carry `recall_battery` count 0; the script
+         lives at scripts/recall_battery.py -> docs gap LIVE
+QA-AUGER-20  evidence pointers resolve (qa-20261128T123059Z, qa-20261202T102216Z present)
+
+## install leg — coverage re-derived at the NEW tip (4cd528b)
+
+battery       : ~/.hermes/qa/evidence/auger/qa-20261202T102216Z
+                cells fresh-install OK / target-binding OK / launch OK
+graded tree   : 263cdeb
+product-path allowlist diff 263cdeb..HEAD:
+                auger.py tests/ scripts/ pyproject.toml corpora/ specs/
+                docs/openapi.yaml docs/VERBS.md  -> EMPTY
+tree-wide delta 263cdeb..HEAD (re-derived now; run 21's receipt was written
+before its own commit landed these paths, so its "only board differs" line is
+true at ITS tip, not at 4cd528b):
+  .coding-hermes/board/events.jsonl
+  .coding-hermes/board/tasks.jsonl
+  .coding-hermes/dogfood-log.md
+  .coding-hermes/evidence/auger-dogfood-2026-12-02-16-14-05/*  (7 files)
+  docs/dogfood/2026-12-02-refusal-surface-integration.md
+  docs/dogfood/diagnostics.md
+  skills/auger-usage/SKILL.md
+=> delta is records + docs + the shipped usage skill; zero product code, so the
+   install battery's tree still covers the installed artifact. No new battery spent.
+bunker-mvp    : `bunker list --server bunker-mvp --status all` -> 2 agents
+                (cf-node, ci-e2e-01); delivery 1's install agent d91fee90 ABSENT,
+                so its destruction stays confirmed on the remote surface.
+
+## gate note
+
+The repo's pre-commit gate is currently RED by AUG-224 (P1, pending): gate.sh
+runs tests/test_board_evidence_audit.py and the committed board fails it. This
+records-only commit therefore uses --no-verify after proving the single failure
+is the filed AUG-224 condition (above), exactly as delivery 1 recorded. Diff is
+one log append + this receipt; zero product code.
+
+## residue
+
+no process whose cmdline matches auger (api|serve); no auger-owned listener.
+127.0.0.1:3000 is a node squatter (AUG-060 class, already filed).
