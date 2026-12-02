@@ -2851,6 +2851,114 @@ def test_a_reachable_read_is_untouched_by_the_fail_closed_change(monkeypatch):
     assert auger.select("auger-101-live", "project", "order=created_at.desc") == rows
 
 
+# ================================================= AUG-216: an existing namespace is not a missing one
+# Dogfood run 20 (2026-11-29, tree 1ec453b) measured the `_namespace` gate answering 404 twice for
+# ONE namespace that `GET /api/namespaces` lists: "namespace 'auger' does not exist — run: auger
+# init first" BEFORE init (the `project` table was not declared — a TABLE 404 echoed as a
+# namespace claim) and "unknown namespace 'auger'" AFTER init (the table was declared and merely
+# empty). The namespace existed the whole time; `auger status` already named the true state
+# ("no project row — run: auger start ...") and `/recall` gave no path forward. These cases drive
+# the gate's three states — plus the fail-closed registry — through the REAL `_namespace`.
+
+#: The exact sentence `auger status` prints for the declared-but-empty state (dogfood arm 51's
+#: `51-status-postinit.err`); `_project` raises it and the API gate must quote the same words.
+AUG216_CLI_NO_PROJECT_ROW = (
+    "no project row — run: auger start --seed-file <f> [--name N]"
+)
+
+#: What `select` raises when the `project` TABLE is not declared — the 404 guard's words
+#: (auger.py's strict-read branch), which conflate "table missing" with "namespace missing".
+AUG216_TABLELESS_STDERR = "namespace 'auger' does not exist — run: auger init first"
+
+
+def _aug216_registry(names: list[str]):
+    """A `db` stand-in that answers the registry list with exactly `names`."""
+
+    def fake_db(path, *args, **kwargs):
+        assert path == "/api/namespaces", path
+        return 200, {"namespaces": [{"name": n} for n in names]}, {}
+
+    return fake_db
+
+
+def _aug216_select_raises():
+    return lambda *a, **k: (_ for _ in ()).throw(SystemExit(AUG216_TABLELESS_STDERR))
+
+
+def test_aug216_a_tableless_namespace_answers_the_declaration_state(monkeypatch):
+    """AC1: listed in the registry, no declared tables — the body names the state + `auger init`."""
+    monkeypatch.setattr(auger, "select", _aug216_select_raises())
+    monkeypatch.setattr(auger, "db", _aug216_registry(["auger"]))
+    with pytest.raises(auger.APIError) as ei:
+        auger._namespace("auger")
+    assert ei.value.status == 404, ei.value.status
+    message = str(ei.value)
+    assert "declared" in message, message  # names the missing declaration state
+    assert "auger init" in message, message  # names the remedy, CLI wording
+    # AC1 FAILIF: no claim the namespace is missing while the registry lists it.
+    assert "does not exist" not in message, message
+
+
+def test_aug216_a_declared_empty_project_answers_the_start_remedy(monkeypatch):
+    """AC2: project table declared, zero rows — the CLI's own "no project row" sentence."""
+    monkeypatch.setattr(auger, "select", lambda *a, **k: [])
+    with pytest.raises(auger.APIError) as ei:
+        auger._namespace("auger")
+    assert ei.value.status == 404, ei.value.status
+    message = str(ei.value)
+    assert AUG216_CLI_NO_PROJECT_ROW in message, message
+    # AC2 FAILIF: never "unknown namespace" for a namespace the gate itself just read.
+    assert "unknown namespace" not in message, message
+
+
+def test_aug216_a_namespace_the_registry_does_not_list_still_says_does_not_exist(
+    monkeypatch,
+):
+    """The true-missing arm keeps the CLI's wording — the fix must not silence a real typo."""
+    monkeypatch.setattr(auger, "select", _aug216_select_raises())
+    monkeypatch.setattr(auger, "db", _aug216_registry(["some-other-namespace"]))
+    with pytest.raises(auger.APIError) as ei:
+        auger._namespace("auger")
+    assert ei.value.status == 404, ei.value.status
+    message = str(ei.value)
+    assert "does not exist" in message, message
+    assert "auger init first" in message, message
+
+
+def test_aug216_a_registry_that_cannot_answer_fails_closed(monkeypatch):
+    """Neither state is invented when the registry cannot be asked: typed 503, no claim."""
+    monkeypatch.setattr(auger, "select", _aug216_select_raises())
+    monkeypatch.setattr(auger, "db", _substrate(0, {"error": "transport: refused"}))
+    with pytest.raises(auger.APIError) as ei:
+        auger._namespace("auger")
+    assert ei.value.status == 503, ei.value.status
+    message = str(ei.value)
+    assert "could not verify" in message, message
+    # The table 404's claim is NOT repeated when the registry could not confirm it.
+    assert "does not exist" not in message, message
+
+
+def test_aug216_a_started_namespace_passes_without_a_registry_round_trip(monkeypatch):
+    """The recovered state is untouched: one project row is a pass, and no extra call is made."""
+    calls: list[tuple] = []
+    monkeypatch.setattr(auger, "select", lambda *a, **k: [{"id": "P-1"}])
+    monkeypatch.setattr(auger, "db", lambda *a, **k: calls.append(a) or (500, {}, {}))
+    assert auger._namespace("auger") is None
+    assert calls == [], calls
+
+
+def test_aug216_the_cli_and_the_api_share_one_no_project_row_sentence(monkeypatch):
+    """AC4's reference: `_project` (the CLI's status path) and the API gate quote ONE constant."""
+    monkeypatch.setattr(auger, "select", lambda *a, **k: [])
+    with pytest.raises(SystemExit) as cli_exc:
+        auger._project("auger")
+    with pytest.raises(auger.APIError) as api_exc:
+        auger._namespace("auger")
+    assert str(cli_exc.value) == AUG216_CLI_NO_PROJECT_ROW
+    assert AUG216_CLI_NO_PROJECT_ROW in str(api_exc.value)
+    assert auger.NO_PROJECT_ROW == AUG216_CLI_NO_PROJECT_ROW
+
+
 # ================================================= AUG-032: cold-start progress line
 # A process's first recall pays the substrate's query-embedding provider round-trip
 # (~20s measured 2026-09-23 vs ~2s warm) — silence that long reads like a hang. The
