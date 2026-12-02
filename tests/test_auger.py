@@ -6659,7 +6659,9 @@ def test_a_broken_verb_fails_exactly_one_named_test(tmp_path, live_service):
 # classified as blocked).
 
 
-def test_a_full_fleet_holder_blocks_the_child_into_a_named_skip(tmp_path, capsys, monkeypatch):
+def test_a_full_fleet_holder_blocks_the_child_into_a_named_skip(
+    tmp_path, capsys, monkeypatch
+):
     """End to end: an injected full-fleet sync holder makes the real child a named skip.
 
     The decoy process's /proc cmdline matches conftest.FULL_FLEET_SYNC_MARKER — the
