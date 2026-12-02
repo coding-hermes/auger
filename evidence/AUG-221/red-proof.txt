@@ -1,0 +1,59 @@
+AUG-221 RED-PROOF — pre-fix tree 350ef5a, captured 2026-12-02T05:52:10Z
+host load at capture: 16.45 17.58 17.46
+cmd: AUGER_REQUIRE_LIVE=1 /home/kara/auger/.venv/bin/python -m pytest tests/test_auger.py -q -k test_a_full_fleet_holder_blocks_the_child_into_a_named_skip
+premise: no foreign AUGER_TEST_LOCK holder (a sibling gate would kill the session at preflight with rc=4)
+---
+F                                                                        [100%]
+=================================== FAILURES ===================================
+_________ test_a_full_fleet_holder_blocks_the_child_into_a_named_skip __________
+
+tmp_path = PosixPath('/mnt/ssd/tmp/pytest-of-kara/pytest-10319/test_a_full_fleet_holder_block0')
+capsys = <_pytest.capture.CaptureFixture object at 0x7b6a979c86d0>
+
+    def test_a_full_fleet_holder_blocks_the_child_into_a_named_skip(tmp_path, capsys):
+        """End to end: an injected full-fleet sync holder makes the real child a named skip.
+    
+        The decoy process's /proc cmdline matches conftest.FULL_FLEET_SYNC_MARKER — the
+        SAME injected-process-list seam QA-AUGER-14's substrate_preflight already
+        unit-tests — but here the sentinel is seen by the REAL child session (its copied
+        conftest), not by a stub. The child must convert its four live arms to skips, and
+        the parent must classify that as a named skip carrying the blocked-by line, never
+        the exact-shape AssertionError.
+        """
+        decoy = subprocess.Popen(
+            [
+                "/bin/bash",
+                "-c",
+                "exec -a 'node bin/duckbrain.ts s3 sync all push' sleep 120",
+            ]
+        )
+        try:
+            # Premise: the preflight's own process scan sees the decoy, so the child's
+            # session start cannot miss it.
+            holders = conftest._full_fleet_sync_holders()
+            assert any(pid == decoy.pid for pid, _ in holders), holders
+            with pytest.raises(pytest.skip.Exception) as skipped:
+                test_a_broken_verb_fails_exactly_one_named_test(tmp_path, None)
+        finally:
+            decoy.kill()
+            decoy.wait()
+        message = str(skipped.value)
+        assert conftest.AUGER_BLOCKED_BY_PREFIX in message, message
+        assert "full-fleet sync push pid" in message, message
+        # The child's own report (printed by the parent) proves the arms really converted
+        # to skips under the decoy — the contended path ran for real, end to end.
+        child_report = capsys.readouterr().out
+>       assert "4 skipped" in child_report, child_report
+E       AssertionError: 
+E         ERROR: AUGER_BLOCKED_BY: full-fleet sync push pid 2273823
+E         
+E         
+E         
+E       assert '4 skipped' in '\nERROR: AUGER_BLOCKED_BY: full-fleet sync push pid 2273823\n\n\n'
+
+tests/test_auger.py:6695: AssertionError
+=========================== short test summary info ============================
+FAILED tests/test_auger.py::test_a_full_fleet_holder_blocks_the_child_into_a_named_skip
+1 failed, 378 deselected in 1.98s
+captured_exit=1
+capture_exit=1
