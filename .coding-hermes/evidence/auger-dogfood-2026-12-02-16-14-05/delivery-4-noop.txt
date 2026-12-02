@@ -1,0 +1,84 @@
+# auger dogfood — tick auger-dogfood-2026-12-02-16-14-05 — delivery 4 (provenance NO-OP)
+
+fire_id: 2026-12-02T13:59:33-05:00 (18:59:33Z)
+host: kara (master001), api_server lane, session 9ec844cc-6631-4029-a0de-127a16cb4dfd
+project row: auger-dogfood enabled=true disabled_at="" workdir=/home/kara/.hermes/stand-in/dogfood/auger
+tested HEAD: 774936429f842800783c4c891ff84d1e9caeeecf (origin/main == HEAD, 0 0)
+
+## 1. Dispatch census (this fire's identity)
+
+`grep -h auger-dogfood-2026-12-02-16-14-05 ~/.hermes/logs/agent.log* | grep -c turn_context` -> 4
+
+turn_context lines (history=0, model=deepseek-flash provider=openrouter platform=api_server,
+session 9ec844cc-6631-4029-a0de-127a16cb4dfd):
+- 2026-12-02 11:14:20,111  = delivery 1 (21st run product walk, commit 4cd528b)
+- 2026-12-02 12:52:14,218  = delivery 2 (provenance no-op, commit 2bce387)
+- 2026-12-02 13:16:00,923  = delivery 3 (provenance no-op, commit 7749364)
+- 2026-12-02 13:59:33,671  = THIS fire -> delivery 4
+
+`grep -c "inbound message.*auger-dogfood-2026-12-02-16-14-05" gateway.log*` -> 0 in every file
+(scheduler-family shape: agent.turn_context is the census). One session_id for all four
+dispatches -> no foreign concurrent worker. Attributed count includes this fire => delivery 4.
+
+## 2. Product delta
+
+- `git rev-list --left-right --count HEAD...origin/main` -> `0	0` at 7749364
+- `git status --porcelain` -> empty
+- `git diff --name-only 7749364..HEAD` -> EMPTY (nothing landed between delivery 3 and this fire)
+- product-path allowlist diff `263cdeb..7749364 -- auger.py tests/ scripts/ pyproject.toml
+  corpora/ specs/ docs/openapi.yaml docs/VERBS.md` -> EMPTY => the install battery's graded
+  tree still covers this fire's tested HEAD byte-for-byte on the product surface.
+- tree-wide `git diff --name-only 263cdeb..7749364`: board events/tasks, dogfood-log,
+  evidence dir (8 files incl. delivery-2/3 receipts), docs/dogfood/2026-12-02-refusal-surface-
+  integration.md, docs/dogfood/diagnostics.md, skills/auger-usage/SKILL.md => records + docs only.
+
+No product arm re-walked and no perf re-measure: re-driving an unchanged tree measures the
+host, not the product. Delivery 1 already completed the fresh product arm and left no open
+unverified clause; deliveries 2-3 were provenance no-ops.
+
+## 3. Install leg — COVERED, re-derived (no new battery spent)
+
+Newest battery for this project is still ~/.hermes/qa/evidence/auger/qa-20261202T102216Z
+(created 2026-12-02T10:23:51Z, 29 evidence rows); no newer battery exists for auger
+(`ls -lt ~/.hermes/qa/evidence/auger/` -> qa-20261202T102216Z is the newest).
+Its graded tree is 263cdeb and the product-path allowlist 263cdeb..7749364 is EMPTY, so the
+fresh-install / target-binding / launch OK cells still describe this tree's product surface.
+
+## 4. AC-pin decay re-derived at 7749364
+
+- AUG-223 (pending): anchor auger.py:4837 still carries
+  `pid = a.id or f"P-{datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S')}"`;
+  `grep -c DUPLICATE_KEY auger.py` -> 0 => defect LIVE, no in-tree fix citation.
+- AUG-224 (pending): `venv/bin/python -m pytest
+  tests/test_board_evidence_audit.py::test_no_complete_row_carries_a_fabricated_label -q`
+  -> 1 failed in 0.07s, "complete rows still claim unresolvable run labels:
+  [('AUG-116', 'qa-20261202T102216Z')]" => main still RED; the guard still blocks commits.
+- AUG-217 (pending): `grep -c recall_battery` -> 0 in README.md, docs/VERBS.md,
+  skills/auger-usage/SKILL.md, docs/SPEC-CORPUS.md => docs gap LIVE.
+- AUG-204 (complete): re-checked last fire — test_reingest_is_byte_identical passed on this host
+  (1.26s); nothing in the tree changed since, so the carried host red stays closed.
+
+## 5. Board state at THIS fire (unchanged by deliveries 1-3)
+
+- tasks.jsonl: 336 rows, 336 distinct ids, 0 duplicates; 308 complete / 20 pending / 4 done /
+  2 review / 2 blocked
+- tasks.jsonl mtime 2026-12-02 12:45:02 -05, events.jsonl mtime 12:45:26 -05 (both predate
+  deliveries 2-4); events.jsonl 834 rows
+- remote blob parity: git hash-object tasks.jsonl = a3e6521c429606fa8b762891376a5542b8935804 =
+  git rev-parse origin/main:.coding-hermes/board/tasks.jsonl
+- origin/main carries delivery 3's evidence receipt and both AUG-223/AUG-224 pending rows with
+  1 task_created event each (2 total)
+
+## 6. Residue
+
+- Orphan auger api server still running: pid 3401175 `.venv/bin/python auger.py api --port 18214`,
+  started Dec 1 20:53:49 (uptime 17h09m), cwd /home/kara/worktrees/auger-AUG-213 (deleted),
+  parent 2450017 = systemd --user, LISTEN 127.0.0.1:18214. Left running (not this lane's to
+  kill; named for host hygiene).
+- 127.0.0.1:3000 is a node squatter (AUG-060 class), not auger.
+
+## 7. Verdict
+
+NO-OP on the product: unchanged tree, no new findings, zero rows filed. AUG-223 (P2) and
+AUG-224 (P1) remain pending from delivery 1; install leg COVERED at this tip by the empty
+product-path diff.
