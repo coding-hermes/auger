@@ -346,8 +346,13 @@ def test_bind_conflict_fails_loudly_with_address():
 # TCP RST (SO_LINGER 0) — no timing race in the assertion.
 
 
-def _rst_abort(request_line: bytes):
-    """Return a function that connects, sends `request_line`, and aborts with an RST."""
+def _rst_abort(request_line: bytes, settle: float = 0.0):
+    """Return a function that connects, sends `request_line`, and aborts with an RST.
+
+    `settle` waits AFTER the reset (and before releasing the route) so the RST is certainly
+    queued on the server's descriptor when the route's fallback is decided — an error-route
+    probe cannot lean on a write ever touching the socket, so it cannot lean on that either.
+    """
 
     def connect(port: int, entered: threading.Event, release: threading.Event):
         conn = socket.create_connection(("127.0.0.1", port), timeout=5)
@@ -355,6 +360,8 @@ def _rst_abort(request_line: bytes):
         assert entered.wait(5), "server never entered the route"
         conn.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
         conn.close()  # SO_LINGER 0 forces an RST: the peer's next write/read fails
+        if settle:
+            time.sleep(settle)
         release.set()
 
     return connect
@@ -427,3 +434,232 @@ def test_serve_client_hangup_mid_response_is_silent(capsys, monkeypatch):
         server.server_close()
         thread.join(timeout=2)
     _assert_no_phantom_5xx_no_traceback(capsys)
+
+
+# ---------------------------------------------------------------- AUG-213: an ERROR decided after a hang-up
+# AUG-212 silenced the response WRITE. It could not silence the access LINE: `send_response()`
+# logs the request line BEFORE the first byte is written, so a route that decides on a 5xx while
+# the peer is already gone still printed `... 502 -` — a line for a response nobody received
+# (judge 81142e51 proved it on both surfaces). These arms block the ERROR route's own read on an
+# Event, RST the client, and only THEN let the route fail, so the fallback status is decided
+# strictly after the hang-up. The `_assert_no_phantom_5xx_no_traceback` harness is unchanged: a
+# phantom 5xx line or a traceback still fails these.
+
+
+class RegressionError(RuntimeError):
+    """An unrelated handler failure — it must stay LOUD (AUG-213's no-over-silencing arm)."""
+
+
+class _RegressionRaisingHandler(auger.APIHandler):
+    """A handler whose route throws something that is not a hang-up, before any translation."""
+
+    def do_GET(self):
+        raise RegressionError("an unrelated handler failure, not a hang-up")
+
+
+def _health_fixture() -> dict:
+    return {
+        "tier": "semantic",
+        "healthy": True,
+        "provider": "fixture",
+        "model": "e",
+    }
+
+
+def _connected_request(port: int, request_line: bytes) -> tuple[int, bytes]:
+    """A client that STAYS: send, read the whole response, return (status, body)."""
+    with socket.create_connection(("127.0.0.1", port), timeout=5) as conn:
+        conn.sendall(request_line)
+        chunks = []
+        while True:
+            chunk = conn.recv(65536)
+            if not chunk:
+                break
+            chunks.append(chunk)
+    head, _, body = b"".join(chunks).partition(b"\r\n\r\n")
+    return int(head.split(b" ")[1]), body
+
+
+def test_serve_error_route_hangup_emits_no_phantom_5xx(capsys, monkeypatch):
+    """AUG-213 (serve surface): the SubstrateError -> 502 fallback is neither written nor logged
+    once the peer has reset, and no traceback is chained behind it."""
+    monkeypatch.setattr(auger, "embedding_status", _health_fixture)
+    entered, release = threading.Event(), threading.Event()
+
+    def failing_search(ns, q, limit, project_id=None):
+        entered.set()
+        release.wait(5)
+        # The route's own fast refusal: a store that did not answer.
+        raise auger.substrate_read_failure(
+            ns,
+            "substrate read",
+            0,
+            {"error": "transport: the probe sink stopped answering"},
+        )
+
+    monkeypatch.setattr(auger, "embedding_search", failing_search)
+    server = auger.EmbeddingsHTTPServer(
+        ("127.0.0.1", 0), auger.EmbeddingsHTTPHandler, namespace="demo"
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        connect = _rst_abort(
+            b"GET /api/ns/demo/embeddings/search?q=x HTTP/1.1\r\nHost: x\r\n\r\n",
+            settle=0.1,
+        )
+        connect(server.server_address[1], entered, release)
+        time.sleep(0.5)
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+    _assert_no_phantom_5xx_no_traceback(capsys)
+
+
+def test_api_error_route_hangup_emits_no_phantom_5xx(capsys, monkeypatch):
+    """AUG-213 (api surface, do_GET): the 502 the /status route decides on is not written after
+    the peer has reset — no phantom line, no traceback."""
+    monkeypatch.setattr(auger, "_namespace", lambda ns: None)
+    entered, release = threading.Event(), threading.Event()
+
+    def failing_status(ns, pid=None):
+        entered.set()
+        release.wait(5)
+        # What `namespace_status` raises when its project read cannot be answered (AUG-101).
+        raise auger.APIError(
+            502, "substrate read failed: the probe sink stopped answering"
+        )
+
+    monkeypatch.setattr(auger, "namespace_status", failing_status)
+    server = auger.APIServer(("127.0.0.1", 0), auger.APIHandler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        connect = _rst_abort(
+            b"GET /api/ns/demo/status HTTP/1.1\r\nHost: x\r\n\r\n", settle=0.1
+        )
+        connect(server.server_address[1], entered, release)
+        time.sleep(0.5)
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+    _assert_no_phantom_5xx_no_traceback(capsys)
+
+
+def test_api_post_error_route_hangup_emits_no_phantom_5xx(capsys, monkeypatch):
+    """AUG-213 (api surface, do_POST): the check route's 503 fallback is silent after a reset."""
+    entered, release = threading.Event(), threading.Event()
+
+    def failing_gate(ns):
+        entered.set()
+        release.wait(5)
+        raise auger.substrate_read_failure(
+            ns,
+            "select project",
+            0,
+            {"error": "transport: the probe sink stopped answering"},
+        )
+
+    monkeypatch.setattr(auger, "_namespace", failing_gate)
+    server = auger.APIServer(("127.0.0.1", 0), auger.APIHandler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        connect = _rst_abort(
+            b"POST /api/ns/demo/check HTTP/1.1\r\nHost: x\r\nContent-Length: 2\r\n\r\n{}",
+            settle=0.1,
+        )
+        connect(server.server_address[1], entered, release)
+        time.sleep(0.5)
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+    _assert_no_phantom_5xx_no_traceback(capsys)
+
+
+def test_serve_error_route_connected_client_still_gets_its_502(capsys, monkeypatch):
+    """AUG-213 AC3 (serve surface): a client that is STILL THERE gets its 502 and its line —
+    the fix suppresses a phantom, it does not swallow SubstrateError."""
+    monkeypatch.setattr(auger, "embedding_status", _health_fixture)
+
+    def failing_search(ns, q, limit, project_id=None):
+        raise auger.substrate_read_failure(
+            ns,
+            "substrate read",
+            0,
+            {"error": "transport: the probe sink stopped answering"},
+        )
+
+    monkeypatch.setattr(auger, "embedding_search", failing_search)
+    server = auger.EmbeddingsHTTPServer(
+        ("127.0.0.1", 0), auger.EmbeddingsHTTPHandler, namespace="demo"
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        status, body = _connected_request(
+            server.server_address[1],
+            b"GET /api/ns/demo/embeddings/search?q=x HTTP/1.1\r\nHost: x\r\n"
+            b"Connection: close\r\n\r\n",
+        )
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+    assert status == 502, (status, body)
+    assert auger.FAIL_CLOSED_SENTENCE in body.decode(), body
+    assert '" 502 ' in capsys.readouterr().err
+
+
+def test_api_error_route_connected_client_still_gets_its_502(capsys, monkeypatch):
+    """AUG-213 AC3 (api surface): the same, on the read-first API."""
+    monkeypatch.setattr(auger, "_namespace", lambda ns: None)
+
+    def failing_status(ns, pid=None):
+        raise auger.APIError(
+            502, "substrate read failed: the probe sink stopped answering"
+        )
+
+    monkeypatch.setattr(auger, "namespace_status", failing_status)
+    server = auger.APIServer(("127.0.0.1", 0), auger.APIHandler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        status, body = _connected_request(
+            server.server_address[1],
+            b"GET /api/ns/demo/status HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n",
+        )
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+    assert status == 502, (status, body)
+    assert "probe sink stopped answering" in body.decode(), body
+    assert '" 502 ' in capsys.readouterr().err
+
+
+def test_an_unrelated_handler_exception_is_still_loud(capsys):
+    """AUG-213 AC3: a failure that is NOT a hang-up still reaches socketserver's loud default.
+
+    The suppression must be narrow: `_QuietPeerHangupServer.handle_error` swallows exactly
+    BrokenPipe/ConnectionReset, and this pins that anything else still prints its traceback.
+    """
+    server = auger.APIServer(("127.0.0.1", 0), _RegressionRaisingHandler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with socket.create_connection(
+            ("127.0.0.1", server.server_address[1]), timeout=5
+        ) as conn:
+            conn.sendall(b"GET /api/ns/demo/status HTTP/1.1\r\nHost: x\r\n\r\n")
+            conn.recv(1024)
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+    err = capsys.readouterr().err
+    assert "Exception occurred during processing of request" in err, err
+    assert "RegressionError" in err, err
