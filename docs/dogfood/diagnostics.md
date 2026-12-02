@@ -487,3 +487,30 @@ Using it taught three things that are not obvious from the code or the docs.
    namespace guard (`_namespace()` requires at least one `project` row) — that guard is
    why an existing-but-unstarted namespace answers 404, and why the message must not
    claim the namespace is unknown (AUG-216).
+
+## Run 21 (2026-12-02): the refusal surface, and why the project id needs a retry
+
+**The two wrong 404s are gone, and the fix is shaped the way the row asked.** `_namespace()`
+(auger.py:7813) no longer echoes a TABLE 404 as a namespace claim. When the project select fails
+with a "does not exist" shape it asks `GET /api/namespaces` — the registry truth — and answers
+one of three bodies: tables undeclared (`… exists but its tables are not declared — run: auger
+init first`), project row missing (`… has no project row — run: auger start --seed-file <f>
+[--name N]`), or genuinely unlisted (`namespace 'x' does not exist`). A registry that cannot
+answer refuses 503 instead of guessing. The three states are worth remembering when writing a
+probe: any assertion on the 404 text must say WHICH state it built, or it proves one arm and
+claims three.
+
+**A hang-up is not a status.** `_NoPhantomResponse` (auger.py:1955) asks the socket before a
+response is composed and again in `log_request`, because `send_response()` prints the access
+line BEFORE the first byte is written. The real-use arm is a server pointed at a blackhole
+substrate (the read blocks to the 45 s db timeout) with a client that RSTs at 0.4 s: no line,
+no traceback — and a connected client on the same server still logs its 503, which is the
+control that makes the absence meaningful.
+
+**The id mint is the surface that still bites.** `start` mints `P-<UTC YYYYMMDDHHMMSS>`
+(auger.py:4837). Two starts inside one wall-clock second collide; the second exits 1 with the
+substrate's raw `DUPLICATE_KEY` dict and its seed is not stored, and an explicit `--id` that
+already exists answers the same dump. The right-way for a setup script today: distinct
+explicit ids, or sleep past the second boundary — and check rc, because stdout is empty on the
+refusal. Owner row AUG-223.
+

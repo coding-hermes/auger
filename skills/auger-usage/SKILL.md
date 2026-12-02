@@ -113,6 +113,16 @@ carries the declared-tables API — no branch pin required.
    `~/.duckbrain/auth.json`.
 7. **Shared-host pidfile clash**: `EACCES /tmp/duckbrain-http.pid` = another
    user's daemon; use a different port and `DUCKBRAIN_DATA_DIR`.
+8. **Two `auger start` calls inside one wall-clock second collide on the project
+   id** (AUG-223, dogfood run 21). The id is minted as
+   `P-<UTC YYYYMMDDHHMMSS>` (auger.py:4837) with no collision handling: the
+   second start exits 1 with the substrate's raw 409 `Duplicate primary key for
+   table 'project': id=P-… already exists`, prints NOTHING to stdout, and its
+   seed is not stored. A third start ~1 s later succeeds on the next second, and
+   an explicit `--id` that already exists answers the same raw dump — so an
+   idempotent `start --id X` setup script gets a substrate error rather than a
+   typed refusal. Scripted setup: pass distinct explicit `--id`s or sleep past
+   the second boundary, and check rc (stdout is empty on the refusal).
 
 ## The HTTP data layer (integrator surface, probed 2026-09-23)
 
