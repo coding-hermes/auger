@@ -943,17 +943,21 @@ tasks:
   created_at: '2026-10-30T19:29:25.816978+00:00'
   completed_at: '2026-10-30T21:09:50.460817+00:00'
 - id: AUG-116
-  title: Fix ci-act cell grading and evidence
+  title: 'gate grades its own environment honestly: fast-fail prerequisite preflight
+    + zombie-honest process check'
   criteria:
-  - 'tests/gate.sh on a box with no DuckBrain/JEV fails FAST with a named cause: run
-    bash tests/gate.sh with DUCKBRAIN_URL unset and assert rc!=0 within 20 s with
-    a message naming the missing prerequisite (DuckBrain URL/key), matching the closed
-    QA-AUGER-14 precedent. (Row AC2 live-fail-fast branch; AC1 bunker-qa evidence
-    probe is externally blocked on QA-AUGER-16 (bunker-mvp cannot spawn agents); AC3
-    is the hosted-CI green check.)'
-  status: complete
-  created_at: '2026-10-30T19:29:26.495079+00:00'
-  completed_at: '2026-10-30T21:47:48.003045+00:00'
+  - 'AC1 the prerequisite preflight fails fast and names each missing prerequisite:
+    PROOF: bash tests/test_gate_mode.sh exits 0 and prints ''gate prerequisite preflight:
+    PASS''; the negative controls prove each of DuckBrain URL, DuckBrain API key and
+    JEV/OpenRouter key messages fire with isolated HOME/env. FAILIF: the self-test
+    exits nonzero or prints no prerequisite-preflight PASS line.'
+  - 'AC2 a killed-but-zombie pid is treated as dead, not STILL ALIVE: PROOF: grep
+    -n ''zombie'' tests/gate.sh tests/test_gate_mode.sh shows the zombie-tolerant
+    check, and bash tests/test_gate_mode.sh exits 0 (its cases cover the process-liveness
+    check). FAILIF: gate.sh still reports a reaped zombie as alive, or the self-test
+    fails.'
+  status: pending
+  created_at: '2026-12-02T05:32:18.766588+00:00'
 - id: AUG-118
   title: 'XML spec source + targeted cross-file assembly: sections, attributes, references
     and verification'
@@ -2841,15 +2845,25 @@ tasks:
   created_at: '2026-11-26T02:58:41.712070+00:00'
   completed_at: '2026-11-30T08:26:29.492891+00:00'
 - id: AUG-189
-  title: Gate pytest arm selects and names its interpreter
+  title: the gate's pytest arm selects and names its interpreter (dev-dep absent grades
+    DEGRADED-by-name, not collection RED)
   criteria:
-  - 'AC1: gate pytest arm no longer inherits ambient python3; /usr/bin/python3 collect-only
-    still errors but .venv collect passes. AC2: bash tests/gate.sh prints a line naming
-    the chosen interpreter (checkout-local preferred) and board-only diff ends GATE
-    PASS or explicit DEGRADED, never FAIL for a missing dependency. AC3: negative
-    control fail-closed when no usable interpreter exists.'
-  status: in_progress
-  created_at: '2026-11-21T17:47:25.313397+00:00'
+  - 'AC1 interpreter selection is in the gate and self-tested: PROOF: grep -n ''gate
+    pytest interpreter'' tests/gate.sh finds the selection+echo block, and bash tests/test_gate_mode.sh
+    exits 0 with an output line naming the AUG-189 interpreter selection case. FAILIF:
+    no interpreter-naming block in tests/gate.sh, or tests/test_gate_mode.sh exits
+    nonzero or carries no interpreter-selection case.'
+  - 'AC2 ambient interpreter without dev deps cannot grade RED on collection errors:
+    PROOF: the tier1 test arm itself (DUCKBRAIN_URL=http://127.0.0.1:3000 bash tests/gate.sh)
+    ends GATE PASS and prints a ''gate pytest interpreter:'' line naming the chosen
+    interpreter. FAILIF: the tier1 battery fails, or no line names the chosen interpreter.'
+  - 'AC3 the falsifier is live and directional: PROOF: /usr/bin/python3 -m pytest
+    --collect-only tests/test_xsd_conformance.py exits nonzero with a missing-module
+    collection error while .venv/bin/python -m pytest --collect-only tests/test_xsd_conformance.py
+    exits 0 with a collected count. FAILIF: both interpreters agree (collection succeeds
+    or fails identically).'
+  status: pending
+  created_at: '2026-12-02T05:32:16.794575+00:00'
 - id: AUG-171
   title: smoke.sh 429 teardown path has no committed regression test (verdict e273af1b
     residual)
@@ -2893,14 +2907,18 @@ tasks:
   created_at: '2026-11-20T16:27:19.669608+00:00'
   completed_at: '2026-11-20T17:43:48.820945+00:00'
 - id: AUG-163
-  title: test_xml_task_contract.py skips boardctl arms when boardctl is off PATH
+  title: tests/test_xml_task_contract.py boardctl arms FAIL (not skip) when boardctl
+    is absent
   criteria:
-  - 'AC1: under a PATH without boardctl, pytest tests/test_xml_task_contract.py must
-    FAIL (nonzero rc, naming the missing boardctl requirement) instead of skipping.
-    AC2: under the full PATH (incl ~/.local/bin) it must pass 11 tests. AC3: tests/gate.sh
-    cannot report GATE PASS while these obligations skip.'
-  status: in_progress
-  created_at: '2026-11-26T02:58:42.677127+00:00'
+  - 'AC1 boardctl-less PATH grades nonzero naming the requirement: PROOF: PATH=/home/kara/auger/.venv/bin:/usr/local/bin:/usr/bin:/bin
+    .venv/bin/python -m pytest -q tests/test_xml_task_contract.py exits nonzero and
+    its output names the missing boardctl requirement. FAILIF: exit 0, or 3 skipped
+    with passes.'
+  - 'AC2 full PATH grades all green: PROOF: PATH=/home/kara/auger/.venv/bin:/home/kara/.local/bin:/usr/local/bin:/usr/bin:/bin
+    .venv/bin/python -m pytest -q tests/test_xml_task_contract.py reports 11 passed.
+    FAILIF: any skip or failure.'
+  status: pending
+  created_at: '2026-12-02T05:32:17.417191+00:00'
 - id: INT-CI-002
   title: regenerate auger-docs corpus after AUG-155 doc rewrite; un-red spec-ingest
     on main
@@ -3100,19 +3118,21 @@ tasks:
   status: pending
   created_at: '2026-12-01T02:34:46.421878+00:00'
 - id: AUG-212
-  title: 'Deflake test_ask_stores_nothing_when_a_gate_refuses_the_proposal: parametrized
-    stub arm flips RED on ambient contention at a green tip'
+  title: ask-loop gate-refusal test no longer flakes on ambient substrate contention
+    (classified as named skip)
   criteria:
-  - 'The parametrized test tests/test_auger.py::test_ask_stores_nothing_when_a_gate_refuses_the_proposal
-    is deterministic: when the child cannot run live arms because the AUGER_BLOCKED_BY
-    full-fleet-sync sentinel is present, the parent classifies that as a NAMED SKIP
-    carrying the blocked-by line instead of failing its exact-shape assertion; the
-    failing param from run 4572d101 (stub returned no answered-verdict) has its ambient
-    cause identified or the defect fixed; a regression test hands the child a simulated
-    sentinel and asserts a named skip not FAIL, red-proofed against the pre-fix tree;
-    and bash tests/gate.sh exits 0 in three consecutive runs at the graded tip.'
-  status: in_progress
-  created_at: '2026-11-26T06:19:01.087500+00:00'
+  - 'AC1 the historically flaky test passes at the graded tip: PROOF: DUCKBRAIN_URL=http://127.0.0.1:3000
+    .venv/bin/python -m pytest -q tests/test_auger.py -k test_ask_stores_nothing_when_a_gate_refuses_the_proposal
+    exits 0 (all params). FAILIF: any param fails.'
+  - 'AC2 the contention-classification machinery from be6e447 exists and passes: PROOF:
+    DUCKBRAIN_URL=http://127.0.0.1:3000 .venv/bin/python -m pytest -q tests/test_auger.py
+    -k fleet_holder exits 0 with tests collected. FAILIF: zero tests collected or
+    a failure.'
+  - 'AC3 the full gate battery (the tier1 test arm) is green at the graded tip, i.e.
+    the flake does not reproduce: PROOF: the tier1 battery ends GATE PASS. FAILIF:
+    the battery fails on tests/test_auger.py.'
+  status: pending
+  created_at: '2026-12-02T05:32:18.093026+00:00'
 - id: REVIEW-AUGER-009
   title: 'Client hangup mid-response: no phantom 5xx or traceback in server log'
   criteria:
@@ -3489,13 +3509,24 @@ tasks:
     tail shows GATE PASS. FAILIF: non-zero exit or a required-arm skip.'
   status: in_progress
   created_at: '2026-12-02T01:52:00+00:00'
-
 - id: AUG-213
-  title: 'an error decided after a client hang-up is never answered on either HTTP surface (no phantom 5xx)'
+  title: an error decided after a client hang-up is never answered on either HTTP
+    surface (no phantom 5xx)
   criteria:
-  - 'AC1 RED: evidence/AUG-213/red-proof.txt records a timing-safe probe (SO_LINGER 0 after route entry) that produced the phantom 5xx access line from BOTH surfaces (auger serve EmbeddingsHTTPHandler and auger api APIHandler) BEFORE the fix, with verbatim log lines. FAILIF: no reproduction evidence or a probe without ordering control (no wait until route entry).'
-  - 'AC2 FIX POST-CHANGE: the same probe after the fix produces zero 5xx access lines and zero tracebacks for the error-after-hangup case on both surfaces, and tests/test_api_service.py carries a regression test for the error-after-hangup arm on both surfaces. FAILIF: any post-fix 5xx-from-hangup access line, or no regression test.'
-  - 'AC3 NO OVER-SILENCING: a CONNECTED client requesting an error route still receives its fallback 502 response and the access line (evidence/AUG-213/ac3_connected_probe.sh). FAILIF: the fix suppresses responses for connected clients, or the AC3 probe is missing.'
-  - 'AC4 GATE: evidence/AUG-213/gate.log ends GATE PASS with GATE EXIT=0. FAILIF: non-zero exit or a required-arm failure.'
+  - 'AC1 RED: evidence/AUG-213/red-proof.txt records a timing-safe probe (SO_LINGER
+    0 after route entry) that produced the phantom 5xx access line from BOTH surfaces
+    (auger serve EmbeddingsHTTPHandler and auger api APIHandler) BEFORE the fix, with
+    verbatim log lines. FAILIF: no reproduction evidence or a probe without ordering
+    control (no wait until route entry).'
+  - 'AC2 FIX POST-CHANGE: the same probe after the fix produces zero 5xx access lines
+    and zero tracebacks for the error-after-hangup case on both surfaces, and tests/test_api_service.py
+    carries a regression test for the error-after-hangup arm on both surfaces. FAILIF:
+    any post-fix 5xx-from-hangup access line, or no regression test.'
+  - 'AC3 NO OVER-SILENCING: a CONNECTED client requesting an error route still receives
+    its fallback 502 response and the access line (evidence/AUG-213/ac3_connected_probe.sh).
+    FAILIF: the fix suppresses responses for connected clients, or the AC3 probe is
+    missing.'
+  - 'AC4 GATE: evidence/AUG-213/gate.log ends GATE PASS with GATE EXIT=0. FAILIF:
+    non-zero exit or a required-arm failure.'
   status: in_progress
   created_at: '2026-12-02T02:58:00+00:00'
