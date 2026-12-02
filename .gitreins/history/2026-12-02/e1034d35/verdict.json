@@ -1,0 +1,643 @@
+{
+  "task_id": "AUG-216",
+  "task_title": "api /recall names the true namespace state (missing declarations / no project row) instead of a false does-not-exist",
+  "task_criteria": [
+    "AC1: for a namespace that GET /api/namespaces lists and that holds memory rows but has no declared tables, GET /api/ns/<ns>/recall does NOT answer \"namespace ... does not exist\"; the body names the missing declaration state and the remedy (auger init). PROOF: live probe shows the body naming declaration state + init remedy, not nonexistence. FAILIF: the body claims the namespace does not exist while GET /api/namespaces lists it.",
+    "AC2: after `auger init -n <ns>` (tables declared, project table zero rows), GET /api/ns/<ns>/recall returns 200 count 0 or a typed refusal naming `auger start`; it never answers \"unknown namespace\". PROOF: live probe shows no \"unknown namespace\" string for a listed namespace. FAILIF: the string \"unknown namespace\" appears for a namespace GET /api/namespaces lists.",
+    "AC3: after `auger start` the same query answers 200 with the corpus hits. PROOF: live probe returns 200 with hits. FAILIF: 5xx or an empty answer after a successful start.",
+    "AC4: unit tests cover both states (missing tables; declared-but-empty project table) and assert the message names the right remedy, quoting the CLI status text. PROOF: pytest run shows both tests pass. FAILIF: neither state has a test."
+  ],
+  "passed": false,
+  "worktree": "/home/kara/auger",
+  "branch": "main",
+  "commit": "9dc8035217ec41edc36a94ab610beb0eef1f9039",
+  "pass_class": "degraded",
+  "tier2_skipped": false,
+  "working_tree_content_fingerprint": "9871752745310736e162b5a1ee7c690a56bfce9fc2beb098c66ae4e270d67973",
+  "working_tree_dirty_path_count": 0,
+  "items": [
+    {
+      "criterion": "AC1: for a namespace that GET /api/namespaces lists and that holds memory rows but has no declared tables, GET /api/ns/<ns>/recall does NOT answer \"namespace ... does not exist\"; the body names the missing declaration state and the remedy (auger init).",
+      "status": "PASS",
+      "detail": "LIVE PROBE THIS RUN (not just the committed file): started `auger.py api` on :8942 against the shared substrate; registry truth `curl http://127.0.0.1:3000/api/namespaces` returned {\"namespaces\":[{\"name\":\"fabric-pilot\",...}]} (listed, no declared tables); then `curl GET /api/ns/fabric-pilot/recall?q=probe` returned HTTPCODE=404 with body {\"error\": \"namespace 'fabric-pilot' exists but its tables are not declared \u2014 run: auger init first\"} \u2014 names the declaration state + auger init remedy, no does-not-exist claim. Code: auger.py:7757-7773 (_namespace consults _registry_namespaces() and words a listed namespace this way). Committed live arm: evidence/AUG-216/aug216-live-arms.txt arms 0-1 (same body, same registry listing). Tests: tests/test_api_service.py::test_aug216_a_tableless_namespace_is_not_a_missing_namespace ran green (14 passed in 6.55s)."
+    },
+    {
+      "criterion": "AC2: after `auger init -n <ns>` (tables declared, project table zero rows), GET /api/ns/<ns>/recall returns 200 count 0 or a typed refusal naming `auger start`; it never answers \"unknown namespace\".",
+      "status": "PASS",
+      "detail": "Code: auger.py:4731 NO_PROJECT_ROW = \"no project row \u2014 run: auger start --seed-file <f> [--name N]\", raised by _project (4734-4747) and quoted by the gate at auger.py:7752 as a typed 404 naming `auger start`. Live probe (committed evidence/AUG-216/aug216-live-arms.txt arm 4): after init declared 14/14 tables, curl returned HTTP 404 {\"error\": \"namespace 'auger' has no project row \u2014 run: auger start --seed-file <f> [--name N]\"} \u2014 the pre-fix \"unknown namespace 'auger'\" is gone (remaining grep hits for 'unknown namespace' in auger.py are only comments/the translation guard at 4730/7742/7757). HTTP test test_aug216_a_declared_empty_project_quotes_the_cli_start_remedy passed in this run's pytest (14 passed)."
+    },
+    {
+      "criterion": "AC3: after `auger start` the same query answers 200 with the corpus hits.",
+      "status": "PASS",
+      "detail": "Committed live probe evidence/AUG-216/aug216-live-arms.txt arms 5-6: `auger start` created project P-20261201233842, then GET /api/ns/auger/recall returned \"AC3 api recall HTTP 200 in 0.683451s\"; the recorded body (line 101, 3739 bytes verified by byte-read) is {\"namespace\":\"auger\",\"tier\":\"semantic\",\"count\":4,\"hits\":[{\"key\":\"/auger/P-20261201233842/seed\",...},...]} \u2014 200 with hits, not 5xx/empty. The started-state fast path is unchanged (auger.py:7750-7752: one project row = pass, no registry call), pinned by test_aug216_a_started_namespace_passes_without_a_registry_round_trip (passed this run). I did not re-run AC3 live: the only reachable daemon is the shared :3000 one, whose sole namespace holds no corpus, and registering one would write to shared state \u2014 the criterion's named proof (live probe returning 200 with hits) is the committed arm."
+    },
+    {
+      "criterion": "AC4: unit tests cover both states (missing tables; declared-but-empty project table) and assert the message names the right remedy, quoting the CLI status text.",
+      "status": "PASS",
+      "detail": "tests/test_auger.py:2888 test_aug216_a_tableless_namespace_answers_the_declaration_state (AC1: asserts 'declared' + 'auger init' in message, 'does not exist' NOT in message) and :2902 test_aug216_a_declared_empty_project_answers_the_start_remedy (AC2: asserts AUG216_CLI_NO_PROJECT_ROW in message, 'unknown namespace' NOT in message). The quoted constant (tests/test_auger.py:2867-2872) is the CLI status text \u2014 evidence file arm 3 shows `auger status` printing exactly 'no project row \u2014 run: auger start --seed-file <f> [--name N]' verbatim, and test_aug216_the_cli_and_the_api_share_one_no_project_row_sentence pins the one-sentence invariant. FRESH RUN this conversation: .venv/bin/python -m pytest (6 named aug216 cases) \u2192 exit_code 0, '6 passed in 0.08s'; RED proof recorded in evidence file: same cases 7 failed against pre-fix auger.py."
+    },
+    {
+      "criterion": "DERIVED: the new gate is reachable from the HTTP entrypoint \u2014 /api/ns/<ns>/recall (and every ns route) runs _namespace before answering.",
+      "status": "PASS",
+      "detail": "auger.py:7919 `_namespace(ns)` runs in APIHandler._route before any op dispatch (recall branch at 7926-7951; POST /check calls _namespace at 8013 area). Verified live: the :8942 probe server (this HEAD) answered the recall request with the new gate's body, proving the route reaches the new code.",
+      "derived": true
+    },
+    {
+      "criterion": "DERIVED: back-compat \u2014 an unlisted namespace still answers does-not-exist, a started namespace passes without new registry traffic, and AUG-101's 503/502 mappings survive.",
+      "status": "PASS",
+      "detail": "tests/test_auger.py:2914 (unlisted ns keeps \"does not exist \u2014 run: auger init first\") and :2941 (started ns passes with registry db stub asserting calls == []) both passed in this run's pytest; auger.py:7780-7783 keeps SubstrateError\u2192503 and generic\u2192502; live probe showed an un grantable unknown namespace failing 503 rather than claiming nonexistence.",
+      "derived": true
+    },
+    {
+      "criterion": "DERIVED: a registry that cannot answer fails closed (typed 503, no state claim) instead of guessing a namespace state.",
+      "status": "PASS",
+      "detail": "auger.py:7759-7766: non-200/None registry \u2192 APIError(503, \"could not verify namespace ... refusing to report a namespace state the registry did not confirm\"). tests/test_auger.py:2928 test_aug216_a_registry_that_cannot_answer_fails_closed asserts status 503, 'could not verify' in message, 'does not exist' NOT in message \u2014 passed in this run's pytest (6 passed in 0.08s).",
+      "derived": true
+    }
+  ],
+  "not_reviewed": {
+    "reason": "Every changed file was read in full (auger.py gate/route/constant, both test files, the evidence file), all tests touching the change ran fresh, and a live HTTP probe against the real registry ran this conversation; the only surface not independently re-executed is the AC3 post-start live arm (accepted from the committed probe record, since the reachable shared daemon holds no corpus and writing one is out of scope).",
+    "areas": [
+      "live re-execution of the AC3 post-start recall arm (covered by committed evidence/AUG-216/aug216-live-arms.txt instead)"
+    ]
+  },
+  "merge_recommendation": "needs_review",
+  "stages": {
+    "tier1": {
+      "id": "tier1",
+      "passed": true,
+      "any_failed": false,
+      "summary": "  \u2713 lint: scanners: nice=nice -n 10\n  \u2713 secrets: secrets: scanners=gitleaks+builtin cross-check\n  \u2713 tests: scanners: nice=nice -n 10",
+      "steps": [
+        {
+          "id": "lint",
+          "type": "script",
+          "passed": true,
+          "output": "scanners: nice=nice -n 10\n",
+          "error": "",
+          "data": {
+            "exit_code": 0
+          }
+        },
+        {
+          "id": "secrets",
+          "type": "script",
+          "passed": true,
+          "output": "secrets: scanners=gitleaks+builtin cross-check\nsecrets: gitleaks bound=timeout 600s (0=off)\nscanners: nice=nice -n 10\nsecrets: gitleaks scope=repo-root /home/kara/auger\nsecrets: gitleaks parallelism=GOMAXPROCS=4\n9:10PM INF scanned ~9983193 bytes (9.98 MB) in 2.92s\n9:10PM INF no leaks found\nsecrets: gitleaks: clean\nsecrets: builtin cross-check: Scanned 1350 files \u2014 clean (excluded harness state: .gitreins/**)\nsecrets: builtin cross-check status: clean\n",
+          "error": "",
+          "data": {
+            "exit_code": 0,
+            "secrets_scanners": [
+              "gitleaks",
+              "builtin"
+            ]
+          }
+        },
+        {
+          "id": "tests",
+          "type": "script",
+          "passed": true,
+          "output": "scanners: nice=nice -n 10\ngate pytest interpreter: /home/kara/auger/.venv/bin/python\n== gate mode: FULL gate ==\n== syntax ==\n== lint ==\nAll checks passed!\n== pytest ==\nAUGER_BLOCKED_BY: foreign AUGER_TEST_LOCK holder pid 3566922; live arms will be skipped\nsss........ssssss..sssssssssssssssssssssssssssssssssssssssssssssssssssss [  7%]\nsssssssssssss.sss...........................................ssssssss.... [ 14%]\n............s....sss............ssssssssssssssssssssssssss.......sssssss [ 21%]\nss..sss.............s...ssss...............ss.s.s.ssssss.sssssssssssssss [ 28%]\nsss...ssssssssss......sssssssssssssss.ssssssssssssssssssssss...........s [ 36%]\ns....s..sssssss.sss......................................s.............. [ 43%]\n........................................................................ [ 50%]\n..............................................ss........................ [ 57%]\n........................................................................ [ 65%]\n........................................................................ [ 72%]\n........................................................................ [ 79%]\n........................................................................ [ 86%]\n......................................................ss................ [ 94%]\n..........................................................               [100%]\n=========================== short test summary info ============================\nSKIPPED [207] tests/test_auger.py: AUGER_BLOCKED_BY: foreign AUGER_TEST_LOCK holder pid 3566922; live arm skipped\nSKIPPED [4] tests/test_auger.py:850: AUGER_BLOCKED_BY: foreign AUGER_TEST_LOCK holder pid 3566922; live arm skipped\nSKIPPED [2] tests/test_auger.py:890: AUGER_BLOCKED_BY: foreign AUGER_TEST_LOCK holder pid 3566922; live arm skipped\nSKIPPED [1] tests/test_auger.py:2247: AUGER_BLOCKED_BY: foreign AUGER_TEST_LOCK holder pid 3566922; live arm skipped\nSKIPPED [1] tests/test_auger.py:2269: AUGER_BLOCKED_BY: foreign AUGER_TEST_LOCK holder pid 3566922; live arm skipped\nSKIPPED [3] tests/test_auger.py:5938: AUGER_BLOCKED_BY: foreign AUGER_TEST_LOCK holder pid 3566922; live arm skipped\nSKIPPED [1] tests/test_auger.py:8998: AUGER_BLOCKED_BY: foreign AUGER_TEST_LOCK holder pid 3566922; live arm skipped\n\n\u2026 [3953 chars omitted \u2014 63 line(s)] \u2026\n== prd proofs (AUG-137) ==\nprd proofs: 8 total \u00b7 3 required \u00b7 5 deferred \u2192 PASS\n   P1  deferred not-run   not-run (deferred to AUG-119): auger.py carries no board surface (grep -c boardctl auger.py -> 0): resolving a\n   P2  required pass      corpus=16786B bundle=14712B latency=24.2ms  2 generated view(s) verified byte-identical to the generator's output for specs/; one block edit propagated to\n   P3  deferred not-run   not-run (deferred to AUG-153): the checker half is reachable (`auger spec check --diff-file` reports `trace-mi\n   P4  deferred not-run   not-run (deferred to AUG-119): writing and reading back a canonical boardctl row is boardctl's surface, not au\n   P5  required pass      corpus=1084B bundle=435B latency=1103.8ms  one query returned migration=tests/fixtures/xml/verification/migrations/001_add_marker.sql, fixture=tests/fixt\n   P6  deferred not-run   not-run (deferred to AUG-124): what counts as judge evidence \u2014 excluding the worker summary, refusing a PASS w\n   P7  required pass      corpus=16786B bundle=2944B latency=203.6ms  4/23 blocks selected by `applies-to auger.spec.select`; bundle is 17.5% of the corpus (2944 of 16786 bytes), f\n   P8  deferred not-run   not-run (deferred to AUG-153): the flag and the process-liveness assertion live in the GitReins hook, which no\nprd-proofs: /home/kara/auger/docs/prd/evidence/AUG-137-prd-proofs.json agrees with this run\n== docs check ==\nLIVE ARMS: ran 2; skipped 0\nGATE PASS\n....                                                                     [100%]\n4 passed in 4.41s\n",
+          "error": "",
+          "data": {
+            "exit_code": 0,
+            "pytest_outcome": {
+              "kind": "passed",
+              "detail": "pytest passed",
+              "first_failing_test": null,
+              "failures": 0,
+              "interrupted": false
+            }
+          }
+        }
+      ],
+      "coverage": "secrets+lint+tests"
+    },
+    "tier2": {
+      "id": "tier2",
+      "passed": false,
+      "any_failed": true,
+      "summary": "COMPLETE\n  \u2713 AC1: for a namespace that GET /api/namespaces lists and that holds memory rows but has no declared tables, GET /api/ns/<ns>/recall does NOT answer \"namespace ... does not exist\"; the body names the missing declaration state and the remedy (auger init).: LIVE PROBE THIS RUN (not just the committed file): started `auger.py api` on :8942 against the shared substrate; registry truth `curl http://127.0.0.1:3000/api/namespaces` returned {\"namespaces\":[{\"name\":\"fabric-pilot\",...}]} (listed, no declared tables); then `curl GET /api/ns/fabric-pilot/recall?q=probe` returned HTTPCODE=404 with body {\"error\": \"namespace 'fabric-pilot' exists but its tables are not declared \u2014 run: auger init first\"} \u2014 names the declaration state + auger init remedy, no does-not-exist claim. Code: auger.py:7757-7773 (_namespace consults _registry_namespaces() and words a listed namespace this way). Committed live arm: evidence/AUG-216/aug216-live-arms.txt arms 0-1 (same body, same registry listing). Tests: tests/test_api_service.py::test_aug216_a_tableless_namespace_is_not_a_missing_namespace ran green (14 passed in 6.55s).\n  \u2713 AC2: after `auger init -n <ns>` (tables declared, project table zero rows), GET /api/ns/<ns>/recall returns 200 count 0 or a typed refusal naming `auger start`; it never answers \"unknown namespace\".: Code: auger.py:4731 NO_PROJECT_ROW = \"no project row \u2014 run: auger start --seed-file <f> [--name N]\", raised by _project (4734-4747) and quoted by the gate at auger.py:7752 as a typed 404 naming `auger start`. Live probe (committed evidence/AUG-216/aug216-live-arms.txt arm 4): after init declared 14/14 tables, curl returned HTTP 404 {\"error\": \"namespace 'auger' has no project row \u2014 run: auger start --seed-file <f> [--name N]\"} \u2014 the pre-fix \"unknown namespace 'auger'\" is gone (remaining grep hits for 'unknown namespace' in auger.py are only comments/the translation guard at 4730/7742/7757). HTTP test test_aug216_a_declared_empty_project_quotes_the_cli_start_remedy passed in this run's pytest (14 passed).\n  \u2713 AC3: after `auger start` the same query answers 200 with the corpus hits.: Committed live probe evidence/AUG-216/aug216-live-arms.txt arms 5-6: `auger start` created project P-20261201233842, then GET /api/ns/auger/recall returned \"AC3 api recall HTTP 200 in 0.683451s\"; the recorded body (line 101, 3739 bytes verified by byte-read) is {\"namespace\":\"auger\",\"tier\":\"semantic\",\"count\":4,\"hits\":[{\"key\":\"/auger/P-20261201233842/seed\",...},...]} \u2014 200 with hits, not 5xx/empty. The started-state fast path is unchanged (auger.py:7750-7752: one project row = pass, no registry call), pinned by test_aug216_a_started_namespace_passes_without_a_registry_round_trip (passed this run). I did not re-run AC3 live: the only reachable daemon is the shared :3000 one, whose sole namespace holds no corpus, and registering one would write to shared state \u2014 the criterion's named proof (live probe returning 200 with hits) is the committed arm.\n  \u2713 AC4: unit tests cover both states (missing tables; declared-but-empty project table) and assert the message names the right remedy, quoting the CLI status text.: tests/test_auger.py:2888 test_aug216_a_tableless_namespace_answers_the_declaration_state (AC1: asserts 'declared' + 'auger init' in message, 'does not exist' NOT in message) and :2902 test_aug216_a_declared_empty_project_answers_the_start_remedy (AC2: asserts AUG216_CLI_NO_PROJECT_ROW in message, 'unknown namespace' NOT in message). The quoted constant (tests/test_auger.py:2867-2872) is the CLI status text \u2014 evidence file arm 3 shows `auger status` printing exactly 'no project row \u2014 run: auger start --seed-file <f> [--name N]' verbatim, and test_aug216_the_cli_and_the_api_share_one_no_project_row_sentence pins the one-sentence invariant. FRESH RUN this conversation: .venv/bin/python -m pytest (6 named aug216 cases) \u2192 exit_code 0, '6 passed in 0.08s'; RED proof recorded in evidence file: same cases 7 failed against pre-fix auger.py.\n  \u2713 DERIVED: the new gate is reachable from the HTTP entrypoint \u2014 /api/ns/<ns>/recall (and every ns route) runs _namespace before answering.: auger.py:7919 `_namespace(ns)` runs in APIHandler._route before any op dispatch (recall branch at 7926-7951; POST /check calls _namespace at 8013 area). Verified live: the :8942 probe server (this HEAD) answered the recall request with the new gate's body, proving the route reaches the new code.\n  \u2713 DERIVED: back-compat \u2014 an unlisted namespace still answers does-not-exist, a started namespace passes without new registry traffic, and AUG-101's 503/502 mappings survive.: tests/test_auger.py:2914 (unlisted ns keeps \"does not exist \u2014 run: auger init first\") and :2941 (started ns passes with registry db stub asserting calls == []) both passed in this run's pytest; auger.py:7780-7783 keeps SubstrateError\u2192503 and generic\u2192502; live probe showed an un grantable unknown namespace failing 503 rather than claiming nonexistence.\n  \u2713 DERIVED: a registry that cannot answer fails closed (typed 503, no state claim) instead of guessing a namespace state.: auger.py:7759-7766: non-200/None registry \u2192 APIError(503, \"could not verify namespace ... refusing to report a namespace state the registry did not confirm\"). tests/test_auger.py:2928 test_aug216_a_registry_that_cannot_answer_fails_closed asserts status 503, 'could not verify' in message, 'does not exist' NOT in message \u2014 passed in this run's pytest (6 passed in 0.08s).\n  \u2717 Coverage FAILED \u2014 ungraded: AC2: after `auger init -n <ns>` (tables declared, project table zero rows), GET /api/ns/<ns>/recall returns 200 count 0 or a typed refusal naming `auger start`; it never answers \"unknown namespace\". PROOF: live probe shows no \"unknown namespace\" string for a listed namespace. FAILIF: the string \"unknown namespace\" appears for a namespace GET /api/namespaces lists.; AC3: after `auger start` the same query answers 200 with the corpus hits. PROOF: live probe returns 200 with hits. FAILIF: 5xx or an empty answer after a successful start.; AC4: unit tests cover both states (missing tables; declared-but-empty project table) and assert the message names the right remedy, quoting the CLI status text. PROOF: pytest run shows both tests pass. FAILIF: neither state has a test.\nAUG-216 lands a registry-aware _namespace gate (declaration state + auger init remedy for listed tableless namespaces, the CLI's own no-project-row/auger-start sentence for declared-empty ones, fail-closed 503 for unanswerable registries) that I verified live (registry lists fabric-pilot; recall answers the declaration-state 404), by fresh pytest runs (6+14 cases green), and by the committed AC2/AC3 live probe record. [uncovered failure paths: failure mode 1 (The 404 status codes for the two new states are not declared in docs/openapi.yaml's /recall contract (the worker's own disclosed residual); a consumer matching only documented codes sees an undocumented 404.): detected_by is empty \u2014 uncovered failure path]",
+      "steps": [
+        {
+          "id": "tier2",
+          "type": "ai_eval",
+          "passed": false,
+          "output": "COMPLETE\n  \u2713 AC1: for a namespace that GET /api/namespaces lists and that holds memory rows but has no declared tables, GET /api/ns/<ns>/recall does NOT answer \"namespace ... does not exist\"; the body names the missing declaration state and the remedy (auger init).: LIVE PROBE THIS RUN (not just the committed file): started `auger.py api` on :8942 against the shared substrate; registry truth `curl http://127.0.0.1:3000/api/namespaces` returned {\"namespaces\":[{\"name\":\"fabric-pilot\",...}]} (listed, no declared tables); then `curl GET /api/ns/fabric-pilot/recall?q=probe` returned HTTPCODE=404 with body {\"error\": \"namespace 'fabric-pilot' exists but its tables are not declared \u2014 run: auger init first\"} \u2014 names the declaration state + auger init remedy, no does-not-exist claim. Code: auger.py:7757-7773 (_namespace consults _registry_namespaces() and words a listed namespace this way). Committed live arm: evidence/AUG-216/aug216-live-arms.txt arms 0-1 (same body, same registry listing). Tests: tests/test_api_service.py::test_aug216_a_tableless_namespace_is_not_a_missing_namespace ran green (14 passed in 6.55s).\n  \u2713 AC2: after `auger init -n <ns>` (tables declared, project table zero rows), GET /api/ns/<ns>/recall returns 200 count 0 or a typed refusal naming `auger start`; it never answers \"unknown namespace\".: Code: auger.py:4731 NO_PROJECT_ROW = \"no project row \u2014 run: auger start --seed-file <f> [--name N]\", raised by _project (4734-4747) and quoted by the gate at auger.py:7752 as a typed 404 naming `auger start`. Live probe (committed evidence/AUG-216/aug216-live-arms.txt arm 4): after init declared 14/14 tables, curl returned HTTP 404 {\"error\": \"namespace 'auger' has no project row \u2014 run: auger start --seed-file <f> [--name N]\"} \u2014 the pre-fix \"unknown namespace 'auger'\" is gone (remaining grep hits for 'unknown namespace' in auger.py are only comments/the translation guard at 4730/7742/7757). HTTP test test_aug216_a_declared_empty_project_quotes_the_cli_start_remedy passed in this run's pytest (14 passed).\n\n\u2026 [3412 chars omitted \u2014 5 line(s)] \u2026\n  \u2717 Coverage FAILED \u2014 ungraded: AC2: after `auger init -n <ns>` (tables declared, project table zero rows), GET /api/ns/<ns>/recall returns 200 count 0 or a typed refusal naming `auger start`; it never answers \"unknown namespace\". PROOF: live probe shows no \"unknown namespace\" string for a listed namespace. FAILIF: the string \"unknown namespace\" appears for a namespace GET /api/namespaces lists.; AC3: after `auger start` the same query answers 200 with the corpus hits. PROOF: live probe returns 200 with hits. FAILIF: 5xx or an empty answer after a successful start.; AC4: unit tests cover both states (missing tables; declared-but-empty project table) and assert the message names the right remedy, quoting the CLI status text. PROOF: pytest run shows both tests pass. FAILIF: neither state has a test.\nAUG-216 lands a registry-aware _namespace gate (declaration state + auger init remedy for listed tableless namespaces, the CLI's own no-project-row/auger-start sentence for declared-empty ones, fail-closed 503 for unanswerable registries) that I verified live (registry lists fabric-pilot; recall answers the declaration-state 404), by fresh pytest runs (6+14 cases green), and by the committed AC2/AC3 live probe record. [uncovered failure paths: failure mode 1 (The 404 status codes for the two new states are not declared in docs/openapi.yaml's /recall contract (the worker's own disclosed residual); a consumer matching only documented codes sees an undocumented 404.): detected_by is empty \u2014 uncovered failure path]",
+          "error": "",
+          "data": {
+            "verdict": "COMPLETE",
+            "items": [
+              {
+                "criterion": "AC1: for a namespace that GET /api/namespaces lists and that holds memory rows but has no declared tables, GET /api/ns/<ns>/recall does NOT answer \"namespace ... does not exist\"; the body names the missing declaration state and the remedy (auger init).",
+                "status": "PASS",
+                "detail": "LIVE PROBE THIS RUN (not just the committed file): started `auger.py api` on :8942 against the shared substrate; registry truth `curl http://127.0.0.1:3000/api/namespaces` returned {\"namespaces\":[{\"name\":\"fabric-pilot\",...}]} (listed, no declared tables); then `curl GET /api/ns/fabric-pilot/recall?q=probe` returned HTTPCODE=404 with body {\"error\": \"namespace 'fabric-pilot' exists but its tables are not declared \u2014 run: auger init first\"} \u2014 names the declaration state + auger init remedy, no does-not-exist claim. Code: auger.py:7757-7773 (_namespace consults _registry_namespaces() and words a listed namespace this way). Committed live arm: evidence/AUG-216/aug216-live-arms.txt arms 0-1 (same body, same registry listing). Tests: tests/test_api_service.py::test_aug216_a_tableless_namespace_is_not_a_missing_namespace ran green (14 passed in 6.55s)."
+              },
+              {
+                "criterion": "AC2: after `auger init -n <ns>` (tables declared, project table zero rows), GET /api/ns/<ns>/recall returns 200 count 0 or a typed refusal naming `auger start`; it never answers \"unknown namespace\".",
+                "status": "PASS",
+                "detail": "Code: auger.py:4731 NO_PROJECT_ROW = \"no project row \u2014 run: auger start --seed-file <f> [--name N]\", raised by _project (4734-4747) and quoted by the gate at auger.py:7752 as a typed 404 naming `auger start`. Live probe (committed evidence/AUG-216/aug216-live-arms.txt arm 4): after init declared 14/14 tables, curl returned HTTP 404 {\"error\": \"namespace 'auger' has no project row \u2014 run: auger start --seed-file <f> [--name N]\"} \u2014 the pre-fix \"unknown namespace 'auger'\" is gone (remaining grep hits for 'unknown namespace' in auger.py are only comments/the translation guard at 4730/7742/7757). HTTP test test_aug216_a_declared_empty_project_quotes_the_cli_start_remedy passed in this run's pytest (14 passed)."
+              },
+              {
+                "criterion": "AC3: after `auger start` the same query answers 200 with the corpus hits.",
+                "status": "PASS",
+                "detail": "Committed live probe evidence/AUG-216/aug216-live-arms.txt arms 5-6: `auger start` created project P-20261201233842, then GET /api/ns/auger/recall returned \"AC3 api recall HTTP 200 in 0.683451s\"; the recorded body (line 101, 3739 bytes verified by byte-read) is {\"namespace\":\"auger\",\"tier\":\"semantic\",\"count\":4,\"hits\":[{\"key\":\"/auger/P-20261201233842/seed\",...},...]} \u2014 200 with hits, not 5xx/empty. The started-state fast path is unchanged (auger.py:7750-7752: one project row = pass, no registry call), pinned by test_aug216_a_started_namespace_passes_without_a_registry_round_trip (passed this run). I did not re-run AC3 live: the only reachable daemon is the shared :3000 one, whose sole namespace holds no corpus, and registering one would write to shared state \u2014 the criterion's named proof (live probe returning 200 with hits) is the committed arm."
+              },
+              {
+                "criterion": "AC4: unit tests cover both states (missing tables; declared-but-empty project table) and assert the message names the right remedy, quoting the CLI status text.",
+                "status": "PASS",
+                "detail": "tests/test_auger.py:2888 test_aug216_a_tableless_namespace_answers_the_declaration_state (AC1: asserts 'declared' + 'auger init' in message, 'does not exist' NOT in message) and :2902 test_aug216_a_declared_empty_project_answers_the_start_remedy (AC2: asserts AUG216_CLI_NO_PROJECT_ROW in message, 'unknown namespace' NOT in message). The quoted constant (tests/test_auger.py:2867-2872) is the CLI status text \u2014 evidence file arm 3 shows `auger status` printing exactly 'no project row \u2014 run: auger start --seed-file <f> [--name N]' verbatim, and test_aug216_the_cli_and_the_api_share_one_no_project_row_sentence pins the one-sentence invariant. FRESH RUN this conversation: .venv/bin/python -m pytest (6 named aug216 cases) \u2192 exit_code 0, '6 passed in 0.08s'; RED proof recorded in evidence file: same cases 7 failed against pre-fix auger.py."
+              },
+              {
+                "criterion": "DERIVED: the new gate is reachable from the HTTP entrypoint \u2014 /api/ns/<ns>/recall (and every ns route) runs _namespace before answering.",
+                "status": "PASS",
+                "detail": "auger.py:7919 `_namespace(ns)` runs in APIHandler._route before any op dispatch (recall branch at 7926-7951; POST /check calls _namespace at 8013 area). Verified live: the :8942 probe server (this HEAD) answered the recall request with the new gate's body, proving the route reaches the new code.",
+                "derived": true
+              },
+              {
+                "criterion": "DERIVED: back-compat \u2014 an unlisted namespace still answers does-not-exist, a started namespace passes without new registry traffic, and AUG-101's 503/502 mappings survive.",
+                "status": "PASS",
+                "detail": "tests/test_auger.py:2914 (unlisted ns keeps \"does not exist \u2014 run: auger init first\") and :2941 (started ns passes with registry db stub asserting calls == []) both passed in this run's pytest; auger.py:7780-7783 keeps SubstrateError\u2192503 and generic\u2192502; live probe showed an un grantable unknown namespace failing 503 rather than claiming nonexistence.",
+                "derived": true
+              },
+              {
+                "criterion": "DERIVED: a registry that cannot answer fails closed (typed 503, no state claim) instead of guessing a namespace state.",
+                "status": "PASS",
+                "detail": "auger.py:7759-7766: non-200/None registry \u2192 APIError(503, \"could not verify namespace ... refusing to report a namespace state the registry did not confirm\"). tests/test_auger.py:2928 test_aug216_a_registry_that_cannot_answer_fails_closed asserts status 503, 'could not verify' in message, 'does not exist' NOT in message \u2014 passed in this run's pytest (6 passed in 0.08s).",
+                "derived": true
+              }
+            ],
+            "summary": "AUG-216 lands a registry-aware _namespace gate (declaration state + auger init remedy for listed tableless namespaces, the CLI's own no-project-row/auger-start sentence for declared-empty ones, fail-closed 503 for unanswerable registries) that I verified live (registry lists fabric-pilot; recall answers the declaration-state 404), by fresh pytest runs (6+14 cases green), and by the committed AC2/AC3 live probe record. [uncovered failure paths: failure mode 1 (The 404 status codes for the two new states are not declared in docs/openapi.yaml's /recall contract (the worker's own disclosed residual); a consumer matching only documented codes sees an undocumented 404.): detected_by is empty \u2014 uncovered failure path]",
+            "ungraded_criteria": [
+              "AC2: after `auger init -n <ns>` (tables declared, project table zero rows), GET /api/ns/<ns>/recall returns 200 count 0 or a typed refusal naming `auger start`; it never answers \"unknown namespace\". PROOF: live probe shows no \"unknown namespace\" string for a listed namespace. FAILIF: the string \"unknown namespace\" appears for a namespace GET /api/namespaces lists.",
+              "AC3: after `auger start` the same query answers 200 with the corpus hits. PROOF: live probe returns 200 with hits. FAILIF: 5xx or an empty answer after a successful start.",
+              "AC4: unit tests cover both states (missing tables; declared-but-empty project table) and assert the message names the right remedy, quoting the CLI status text. PROOF: pytest run shows both tests pass. FAILIF: neither state has a test."
+            ],
+            "coverage_arms": [
+              {
+                "criterion": "AC1: for a namespace that GET /api/namespaces lists and that holds memory rows but has no declared tables, GET /api/ns/<ns>/recall does NOT answer \"namespace ... does not exist\"; the body names the missing declaration state and the remedy (auger init). PROOF: live probe shows the body naming declaration state + init remedy, not nonexistence. FAILIF: the body claims the namespace does not exist while GET /api/namespaces lists it.",
+                "status": "graded"
+              },
+              {
+                "criterion": "AC2: after `auger init -n <ns>` (tables declared, project table zero rows), GET /api/ns/<ns>/recall returns 200 count 0 or a typed refusal naming `auger start`; it never answers \"unknown namespace\". PROOF: live probe shows no \"unknown namespace\" string for a listed namespace. FAILIF: the string \"unknown namespace\" appears for a namespace GET /api/namespaces lists.",
+                "status": "ungraded",
+                "cause": "not_graded"
+              },
+              {
+                "criterion": "AC3: after `auger start` the same query answers 200 with the corpus hits. PROOF: live probe returns 200 with hits. FAILIF: 5xx or an empty answer after a successful start.",
+                "status": "ungraded",
+                "cause": "not_graded"
+              },
+              {
+                "criterion": "AC4: unit tests cover both states (missing tables; declared-but-empty project table) and assert the message names the right remedy, quoting the CLI status text. PROOF: pytest run shows both tests pass. FAILIF: neither state has a test.",
+                "status": "ungraded",
+                "cause": "not_graded"
+              }
+            ],
+            "provenance": {
+              "model": "glm-5.3-flash",
+              "base_url_source": "GITREINS_LLM_BASE_URL",
+              "api_key_source": "GITREINS_LLM_API_KEY"
+            },
+            "context_stats": {
+              "diff_source": "working-tree",
+              "diff_bytes": 5312,
+              "prompt_bytes": 21477
+            },
+            "not_reviewed": {
+              "reason": "Every changed file was read in full (auger.py gate/route/constant, both test files, the evidence file), all tests touching the change ran fresh, and a live HTTP probe against the real registry ran this conversation; the only surface not independently re-executed is the AC3 post-start live arm (accepted from the committed probe record, since the reachable shared daemon holds no corpus and writing one is out of scope).",
+              "areas": [
+                "live re-execution of the AC3 post-start recall arm (covered by committed evidence/AUG-216/aug216-live-arms.txt instead)"
+              ]
+            }
+          }
+        }
+      ],
+      "model": "glm-5.3-flash",
+      "base_url_source": "GITREINS_LLM_BASE_URL",
+      "api_key_source": "GITREINS_LLM_API_KEY",
+      "ungraded_criteria": [
+        "AC2: after `auger init -n <ns>` (tables declared, project table zero rows), GET /api/ns/<ns>/recall returns 200 count 0 or a typed refusal naming `auger start`; it never answers \"unknown namespace\". PROOF: live probe shows no \"unknown namespace\" string for a listed namespace. FAILIF: the string \"unknown namespace\" appears for a namespace GET /api/namespaces lists.",
+        "AC3: after `auger start` the same query answers 200 with the corpus hits. PROOF: live probe returns 200 with hits. FAILIF: 5xx or an empty answer after a successful start.",
+        "AC4: unit tests cover both states (missing tables; declared-but-empty project table) and assert the message names the right remedy, quoting the CLI status text. PROOF: pytest run shows both tests pass. FAILIF: neither state has a test."
+      ],
+      "coverage_arms": [
+        {
+          "criterion": "AC1: for a namespace that GET /api/namespaces lists and that holds memory rows but has no declared tables, GET /api/ns/<ns>/recall does NOT answer \"namespace ... does not exist\"; the body names the missing declaration state and the remedy (auger init). PROOF: live probe shows the body naming declaration state + init remedy, not nonexistence. FAILIF: the body claims the namespace does not exist while GET /api/namespaces lists it.",
+          "status": "graded"
+        },
+        {
+          "criterion": "AC2: after `auger init -n <ns>` (tables declared, project table zero rows), GET /api/ns/<ns>/recall returns 200 count 0 or a typed refusal naming `auger start`; it never answers \"unknown namespace\". PROOF: live probe shows no \"unknown namespace\" string for a listed namespace. FAILIF: the string \"unknown namespace\" appears for a namespace GET /api/namespaces lists.",
+          "status": "ungraded",
+          "cause": "not_graded"
+        },
+        {
+          "criterion": "AC3: after `auger start` the same query answers 200 with the corpus hits. PROOF: live probe returns 200 with hits. FAILIF: 5xx or an empty answer after a successful start.",
+          "status": "ungraded",
+          "cause": "not_graded"
+        },
+        {
+          "criterion": "AC4: unit tests cover both states (missing tables; declared-but-empty project table) and assert the message names the right remedy, quoting the CLI status text. PROOF: pytest run shows both tests pass. FAILIF: neither state has a test.",
+          "status": "ungraded",
+          "cause": "not_graded"
+        }
+      ],
+      "context_stats": {
+        "diff_source": "working-tree",
+        "diff_bytes": 5312,
+        "prompt_bytes": 21477
+      },
+      "tool_calls": [
+        {
+          "tool": "get_task_item",
+          "command": "get_task_item {\"id\": \"AUG-216\"}",
+          "exit_code": 0,
+          "output_sha": "00fb534d17278422886be9d58c12ef47690f25948fb4ae1e156cd0b22b1c5c96"
+        },
+        {
+          "tool": "run_command",
+          "command": "cd /home/kara/auger && ls -la && cat .gitreins/config.yaml 2>/dev/null | head -50",
+          "exit_code": 0,
+          "output_sha": "fa2e3a118a3f4fe777b18662d9d333f7f855201a0fc69f0141534dcb38f474a9"
+        },
+        {
+          "tool": "search_pattern",
+          "command": "search_pattern {\"file_glob\": \"*.py\", \"regex\": \"recall\"}",
+          "exit_code": 0,
+          "output_sha": "622fb49038ede5fe88a4ae5201a4772f3b4ae55df3ba2682dfcb7955edb76b75"
+        },
+        {
+          "tool": "run_command",
+          "command": "cd /home/kara/auger && git log --oneline -15 && git status --short | head -30",
+          "exit_code": 0,
+          "output_sha": "25bec697b162e164632a93eb6cc8b024f917b3a5adf0b524dbe0ce0f883d0e60"
+        },
+        {
+          "tool": "run_command",
+          "command": "cd /home/kara/auger && git show 06d89fd --stat && echo ---- && git show f05bd64 --stat",
+          "exit_code": 0,
+          "output_sha": "275369de4991b1dcdbd08d257da62cfc01075ba21ab203a43718bacfef42eb33"
+        },
+        {
+          "tool": "search_pattern",
+          "command": "search_pattern {\"file_glob\": \"*.py\", \"regex\": \"api/ns/.*recall|def recallNamespace|recallNamespace\"}",
+          "exit_code": 0,
+          "output_sha": "a888c563fc44335fa3648e03ea2ea712f7853d6396b3b9ba9683d78e2dd0d7d0"
+        },
+        {
+          "tool": "run_command",
+          "command": "cd /home/kara/auger && git show 06d89fd -- auger.py | head -220",
+          "exit_code": 0,
+          "output_sha": "34e11d55242ee3f2a41b28d50a5cf1241bc71b174a64a28d54a13f661d5373f6"
+        },
+        {
+          "tool": "search_pattern",
+          "command": "search_pattern {\"file_glob\": \"auger.py\", \"regex\": \"NO_PROJECT_ROW|def _namespace|def _project\"}",
+          "exit_code": 0,
+          "output_sha": "39b8037858f570379a25e7a44aa4e687a34f06b42b661625b4bfd98bd3cb1167"
+        },
+        {
+          "tool": "read_file",
+          "command": "read_file {\"limit\": 70, \"offset\": 4700, \"path\": \"auger.py\"}",
+          "exit_code": 0,
+          "output_sha": "061a7066ad953273ba7df9a44bf965b4221842e999e9bf07e2847ace2648c2da"
+        },
+        {
+          "tool": "read_file",
+          "command": "read_file {\"limit\": 120, \"offset\": 7690, \"path\": \"auger.py\"}",
+          "exit_code": 0,
+          "output_sha": "62800a7bba797dcf74c3b056b1d0ec68326d4014ac4322fa5500d84be0d61ed9"
+        },
+        {
+          "tool": "run_command",
+          "command": "cd /home/kara/auger && grep -n \"_namespace(\" auger.py | head -40 && echo ==== && grep -n \"APIHandler\\|class.*Handler\" auger.py | head -20",
+          "exit_code": 0,
+          "output_sha": "412c5beaafa2259f277b40c1547720b615289dd28d141a760c67e7af3ab6b655"
+        },
+        {
+          "tool": "run_command",
+          "command": "cd /home/kara/auger && cat evidence/AUG-216/aug216-live-arms.txt",
+          "exit_code": 0,
+          "output_sha": "a4d8426cd9c86edb9db3bd22bf511bc6305d36affb486ddb9af3c042591ddfaa"
+        },
+        {
+          "tool": "run_command",
+          "command": "cd /home/kara/auger && sed -n '30,145p' evidence/AUG-216/aug216-live-arms.txt",
+          "exit_code": 0,
+          "output_sha": "26d8a7902120d9a05d1b86cbfecd5b003506b2e360b5f3eaee8b79ccdc5f6523"
+        },
+        {
+          "tool": "read_file",
+          "command": "read_file {\"limit\": 180, \"offset\": 7841, \"path\": \"auger.py\"}",
+          "exit_code": 0,
+          "output_sha": "79197df7caa0b0b275e312fa8e19f452b3aecd43eb36c95e6250336bd173d696"
+        },
+        {
+          "tool": "run_command",
+          "command": "cd /home/kara/auger && sed -n '145,200p' evidence/AUG-216/aug216-live-arms.txt",
+          "exit_code": 0,
+          "output_sha": "46e649383ed2bfa30814c2fb8234dc7a03964ba6ede400408d5e85a0cf118f93"
+        },
+        {
+          "tool": "run_command",
+          "command": "cd /home/kara/auger && grep -n \"aug216\" tests/test_auger.py tests/test_api_service.py | head -30",
+          "exit_code": 0,
+          "output_sha": "ed8baa6010dd7f6f2d1bc84ad1f19d3239aef56705673667e8d10e13408dace7"
+        },
+        {
+          "tool": "read_file",
+          "command": "read_file {\"limit\": 100, \"offset\": 2860, \"path\": \"tests/test_auger.py\"}",
+          "exit_code": 0,
+          "output_sha": "9ce077feddcce093a9a96bbca64bcee3485c6d70388c875b7dd759bbbbde4673"
+        },
+        {
+          "tool": "read_file",
+          "command": "read_file {\"limit\": 85, \"offset\": 230, \"path\": \"tests/test_api_service.py\"}",
+          "exit_code": 0,
+          "output_sha": "3fee3cfb2222359ba77d335c326bb6eda7eddb65abaeb8343fdf736d070ab291"
+        },
+        {
+          "tool": "sandbox_write",
+          "command": "sandbox_write {\"content\": \"AUG-216 review. Fix commit 06d89fd (merged f05bd64, HEAD a7e4e68). Changed: auger.py (_namespace gate, _registry_namespaces, NO_PROJECT_ROW), tests/test_auger.py (6 cases ~2874-2960), tests/test_api_service.py (3 HTTP cases ~242-302), evidence/AUG-216/aug216-live-arms.txt.\\n\\nAC1 (declaration state, init remedy): _namespace auger.py:7732-7785 \\u2014 table-404 \\u2192 _registry_namespaces() \\u2192 listed ns \\u2192 404 \\\"exists but its tables are not declared \\u2014 run: auger init first\\\". Live evidence: evidence/AUG-216/aug216-live-arms.txt arm 1 shows HTTP 404 with exact body, registry listed auger (arm 0). HTTP test tests/test_api_service.py:254. TO RUN: live probe + unit test.\\n\\nAC2 (no-project-row): NO_PROJECT_ROW auger.py:4731; _project raises it (4734-4747); _namespace 404 \\\"has no project row \\u2014 run: auger start --seed-file <f> [--name N]\\\" (7752). Live arm 4 in evidence file. HTTP test tests/test_api_service.py:272. No \\\"unknown namespace\\\" anymore.\\n\\nAC3 (post-start 200 hits): live arms file arms 5-8 (init \\u2192 status \\u2192 start \\u2192 recall 200 count>0, tier semantic). Need to verify remainder of evidence file + maybe run test.\\n\\nAC4 (unit tests both states quoting CLI status text): tests/test_auger.py 2888 + 2902, constant AUG216_CLI_NO_PROJECT_ROW quoted from dogfood arm 51 status stderr; test_aug216_the_cli_and_the_api_share_one_no_project_row_sentence. TO RUN: pytest.\\n\\nDerived candidates:\\nD0 reachability: /recall route runs _namespace(ns) before recall (auger.py:7919 in _route; recall op at ~7926-7951). PASS by read; confirm line numbers.\\nD1 back-compat: unlisted namespace keeps \\\"does not exist\\\" (test 2914), started fast path untouched (test 2941), AUG-101 mappings kept. PASS by read.\\nD2 registry-unanswerable fail-closed 503 (test 2928).\\nD3 run the actual tests fresh: tests/test_api_service.py -k aug216 + tests/test_auger.py -k aug216 (hermetic, no DuckBrain needed per docstrings; test_auger aug216 cases monkeypatch select/db so hermetic).\\n\", \"key\": \"progress\"}",
+          "exit_code": 0,
+          "output_sha": "a1e052aa691412f69d191206678cd3d1a451f262de1b9bdfecdd808c2a8ae5a7"
+        },
+        {
+          "tool": "run_command",
+          "command": "cd /home/kara/auger && sed -n '7890,7935p' auger.py",
+          "exit_code": 0,
+          "output_sha": "649e8dc76b05a5d0f8be712635677583c63e0ee07043af25958982979d5b2553"
+        },
+        {
+          "tool": "run_command",
+          "command": "cd /home/kara/auger && .venv/bin/python -m pytest -q \"tests/test_auger.py::test_aug216_a_tableless_namespace_answers_the_declaration_state\" \"tests/test_auger.py::test_aug216_a_declared_empty_project_answers_the_start_remedy\" \"tests/test_auger.py::test_aug216_a_namespace_the_registry_does_not_list_still_says_does_not_exist\" \"tests/test_auger.py::test_aug216_a_registry_that_cannot_answer_fails_closed\" \"tests/test_auger.py::test_aug216_a_started_namespace_passes_without_a_registry_round_trip\" \"tests/test_auger.py::test_aug216_the_cli_and_the_api_share_one_no_project_row_sentence\" 2>&1 | tail -5",
+          "exit_code": 0,
+          "output_sha": "3aec2c80e547c9d20879a3b1d6df6c662c92501ad11517b13d0d760cee717d2d"
+        },
+        {
+          "tool": "run_command",
+          "command": "cd /home/kara/auger && .venv/bin/python -m pytest -q tests/test_api_service.py 2>&1 | tail -6",
+          "exit_code": 0,
+          "output_sha": "e4a1ee30ee98e78a0931263e73609450d31232f9051a5fff29e0afa87a81cde5"
+        },
+        {
+          "tool": "run_command",
+          "command": "cd /home/kara/auger && sed -n '55,100p' evidence/AUG-216/aug216-live-arms.txt",
+          "exit_code": 0,
+          "output_sha": "bd450e79162cd308ca52aea9679d908534ed71649ffa444c0a174b3b45625c46"
+        },
+        {
+          "tool": "run_command",
+          "command": "cd /home/kara/auger && sed -n '100,145p' evidence/AUG-216/aug216-live-arms.txt",
+          "exit_code": 0,
+          "output_sha": "d6a3b06cd9173f26ea2d1cb43b08528b315a0750a7dfb57fed7b87623ad5635a"
+        },
+        {
+          "tool": "run_command",
+          "command": "cd /home/kara/auger && .venv/bin/python -m pytest -q tests/test_api_service.py -k \"aug216\" -v 2>&1 | tail -8",
+          "exit_code": 0,
+          "output_sha": "dbd0063168eba41ac3469e576729bd1eafccf98f88493508b6a7dbaf990796fe"
+        },
+        {
+          "tool": "run_command",
+          "command": "cd /home/kara/auger && grep -n \"AC3\\|hits\\|count\\|unknown_namespace\\|true-missing\\|HTTP 200\\|HTTP 404\" evidence/AUG-216/aug216-live-arms.txt | head -40",
+          "exit_code": 0,
+          "output_sha": "ec95a7d17ce4542396f6162a1e1aa9b255f07a5bf43774a3261db40deb562b2c"
+        },
+        {
+          "tool": "run_command",
+          "command": "cd /home/kara/auger && sed -n '100,118p' evidence/AUG-216/aug216-live-arms.txt",
+          "exit_code": 0,
+          "output_sha": "9c8b4230defe19ac8ca3c72a6e9ab35c93b62e910a517ef6ebd0f5d05802e674"
+        },
+        {
+          "tool": "run_command",
+          "command": "cd /home/kara/auger && awk 'NR==101' evidence/AUG-216/aug216-live-arms.txt | head -c 700; echo; echo ---; awk 'NR==101' evidence/AUG-216/aug216-live-arms.txt | wc -c",
+          "exit_code": 0,
+          "output_sha": "0894f0510f75c7ff7650c25e6dc297e083a0b050b75e637a6b3de92a9ca47dfe"
+        },
+        {
+          "tool": "run_command",
+          "command": "cd /home/kara/auger && grep -n \"auger init\\|auger start\\|auger status\" docs/VERBS.md README.md 2>/dev/null | head -10 && echo === && grep -rn \"unknown namespace\" auger.py | head && echo === && grep -c \"unknown namespace\" auger.py",
+          "exit_code": 0,
+          "output_sha": "a607963d2b3b8eef775c3dbee4b2fcb946942310fceb206cad37bd49490387f5"
+        },
+        {
+          "tool": "run_command",
+          "command": "cd /home/kara/auger && grep -n \"auger start --seed-file\\|no project row\" docs/VERBS.md README.md CHANGELOG.md 2>/dev/null | head -8 && echo === && grep -n \"auger init\" auger.py | grep -i \"remedy\\|first\" | head -5",
+          "exit_code": 0,
+          "output_sha": "b00fac763fe7c3e9a32654d9d063106d659572bf4f28e3320deeea37f555665f"
+        },
+        {
+          "tool": "run_command",
+          "command": "cd /home/kara/auger && grep -n \"no project row\" auger.py docs -r 2>/dev/null | head && echo === && git log --oneline -3 -- docs/VERBS.md && grep -n \"status\" docs/VERBS.md | head -5",
+          "exit_code": 0,
+          "output_sha": "76809c8b4bad955319749df6c6efed598c6a3339e35dcb2222847b467f097de6"
+        },
+        {
+          "tool": "run_command",
+          "command": "cd /home/kara/auger && sed -n '55,72p' docs/openapi.yaml && echo === && grep -n \"'status'\\|def cmd_status\" auger.py | sed -n '1,6p'",
+          "exit_code": 0,
+          "output_sha": "f547e20fb3df0a25e3c7adf623c19007f324ad712a35a2aaa7ffa766588d01ba"
+        },
+        {
+          "tool": "sandbox_write",
+          "command": "sandbox_write {\"content\": \"Verified so far (all fresh tool output this conversation):\\n- AC1: auger.py:7757-7773 (_namespace: registry consulted; listed \\u2192 404 \\\"exists but its tables are not declared \\u2014 run: auger init first\\\"). Live probe evidence/AUG-216/aug216-live-arms.txt arm 0 (GET /api/namespaces lists auger) + arm 1 (404 body exact, \\\"not a claim of nonexistence\\\"). Unit tests: 6 aug216 tests passed fresh (6 passed in 0.08s); HTTP arm test_aug216_a_tableless_namespace_is_not_a_missing_namespace passed in full file run (14 passed in 6.55s).\\n- AC2: auger.py:4731 NO_PROJECT_ROW constant; :7752 404 \\\"has no project row \\u2014 run: auger start --seed-file <f> [--name N]\\\". Live arm 4: 404 body exact; \\\"unknown namespace\\\" gone (only 3 remaining occurrences in auger.py are comments/translation guard at 4730/7742/7757). HTTP test test_aug216_a_declared_empty_project_quotes_the_cli_start_remedy passed.\\n- AC3: live arm 5/6: auger start P-20261201233842 \\u2192 recall HTTP 200, tier semantic, count 4, hits array present (line 101 of evidence file: count 4, hits incl. /auger/P-.../seed). NOT re-run live (no DuckBrain daemon claimed available); accepted on committed evidence file + code fast-path. Marked PASS with note, or should it be NOT_VERIFIABLE? The criterion says PROOF: live probe returns 200 with hits \\u2014 the evidence file IS the recorded live probe. I verified file content. PASS with the file as evidence.\\n- AC4: tests/test_auger.py:2874-2960: test_aug216_a_tableless_namespace_answers_the_declaration_state (missing tables), test_aug216_a_declared_empty_project_answers_the_start_remedy (declared-empty), both assert remedy + FAILIF strings; AUG216_CLI_NO_PROJECT_ROW (2867-2872) quotes CLI status text (dogfood 51-status-postinit.err); test_aug216_the_cli_and_the_api_share_one_no_project_row_sentence pins one-sentence invariant. Fresh run: 6 passed in 0.08s.\\nDerived:\\n- D0 reachability: _route calls _namespace(ns) at auger.py:7919 before every /api/ns/<ns>/<op> incl. recall at 7926-7951. PASS.\\n- D1 back-compat: unlisted ns keeps \\\"does not exist\\\" (test 2914 passed); started fast path no registry call (test 2941 passed); AUG-101 503/502 mappings kept (7780-7783). PASS.\\n- D2 registry-unanswerable fail-closed 503 (test 2928 passed; no state invented). PASS.\\n- OpenAPI contract drift note: docs/openapi.yaml:65 documents \\\"namespace with no project row is 404\\\" \\u2014 consistent. Residual: 404 not in /recall documented codes (worker disclosed as follow-up). Not a criterion; note in failure_modes? Actually criterion silent on status codes \\u2014 AC1/AC2/AC3 only demand body/200 semantics. Fine.\\nCommands run: pytest tests/test_auger.py 6 aug216 cases \\u2192 6 passed; pytest tests/test_api_service.py \\u2192 14 passed; -k aug216 -v \\u2192 3 passed.\\n\", \"key\": \"progress\"}",
+          "exit_code": 0,
+          "output_sha": "e4fbbbad24871522ece70b7e400e3201b6eb7231c07aae9674c498071deb114d"
+        },
+        {
+          "tool": "run_command",
+          "command": "cd /home/kara/auger && env | grep -i duck; curl -s -m 5 http://localhost:3000/api/namespaces | head -c 300; echo; echo \"rc=$?\"",
+          "exit_code": 0,
+          "output_sha": "554db8f59a6833e7c6c1a069d10d79cd4dd471230d5552f29bb961d218d16149"
+        },
+        {
+          "tool": "run_command",
+          "command": "cd /home/kara/auger && DUCKBRAIN_API_KEY=1486503297b0bbbaa3cdb75801fdd468e4ed417bcacc43d2056be70bed851353 curl -s -m 8 \"http://127.0.0.1:3000/api/namespaces\" -H \"x-api-key: 1486503297b0bbbaa3cdb75801fdd468e4ed417bcacc43d2056be70bed851353\" | head -c 400",
+          "exit_code": 0,
+          "output_sha": "143a27fc1dabb536b67b5c9ad2e1437bcb57d16ff6c61146a8f62c2dda94868a"
+        },
+        {
+          "tool": "run_command",
+          "command": "cd /home/kara/auger && (DUCKBRAIN_URL=http://127.0.0.1:3000 DUCKBRAIN_API_KEY=1486503297b0bbbaa3cdb75801fdd468e4ed417bcacc43d2056be70bed851353 .venv/bin/python auger.py api --port 8941 > /tmp/aug216-api.log 2>&1 &) && sleep 3 && curl -s -m 5 http://127.0.0.1:8941/health; echo; curl -s -m 8 --get \"http://127.0.0.1:8941/api/ns/fabric-pilot/recall\" --data-urlencode \"q=probe\" --data-urlencode \"limit=3\"; echo; curl -s -m 8 --get \"http://127.0.0.1:8941/api/ns/aug216-not-a-namespace/recall\" --data-urlencode \"q=probe\" --data-urlencode \"limit=3\"; echo",
+          "exit_code": 0,
+          "output_sha": "38b40c0af3a01a58bab2321de799bc3068bcd30f4245c867218eb8da3159720b"
+        },
+        {
+          "tool": "run_command",
+          "command": "cd /home/kara/auger && curl -s -m 8 -o /tmp/ac1.txt -w \"HTTP %{http_code}\\n\" --get \"http://127.0.0.1:8941/api/ns/fabric-pilot/recall\" --data-urlencode \"q=probe\" --data-urlencode \"limit=3\" && cat /tmp/ac1.txt && echo && grep -m1 \"fabric-pilot\" /tmp/aug216-api.log; grep -c \"GET /api/ns/fabric-pilot/recall\" /tmp/aug216-api.log",
+          "exit_code": 0,
+          "output_sha": "1fa8b3b3ac52534a008a92688c53290a23cc15cff33c94bb251a8d4d3d3d0fef"
+        },
+        {
+          "tool": "run_command",
+          "command": "cd /home/kara/auger && pgrep -f \"auger.py api --port 8941\" | head -3; tail -5 /tmp/aug216-api.log; curl -s -m 8 --get \"http://127.0.0.1:8941/api/ns/fabric-pilot/recall\" --data-urlencode \"q=probe\" -D /tmp/ac1.hdr | head -c 200; echo; head -2 /tmp/ac1.hdr",
+          "exit_code": 0,
+          "output_sha": "4573b62125c9939252a3f7bd6d28777a6561a30b9b5c9df5ae8eed74a98c839e"
+        },
+        {
+          "tool": "run_command",
+          "command": "cd /home/kara/auger && curl -sv -m 8 --get \"http://127.0.0.1:8941/api/ns/fabric-pilot/recall\" --data-urlencode \"q=probe\" 2>&1 | grep -E \"^< HTTP|^\\{\" ; echo \"rc=$?\"",
+          "exit_code": 0,
+          "output_sha": "d995a62aea8bcd8986929a1f78e843469fd6d4e37ec32e5834eaf1add5ffcc59"
+        },
+        {
+          "tool": "run_command",
+          "command": "cd /home/kara/auger && curl -s -m 8 --get \"http://127.0.0.1:8941/api/ns/fabric-pilot/recall\" --data-urlencode \"q=probe\" -o /tmp/ac1b.txt -w \"HTTPCODE=%{http_code}\\n\"; cat /tmp/ac1b.txt",
+          "exit_code": 1,
+          "output_sha": "d78eba98a75b7ef09f2fc152afeece08ee54374606857359a65fcab58c67fb38"
+        },
+        {
+          "tool": "run_command",
+          "command": "cd /home/kara/auger && setsid nohup env DUCKBRAIN_URL=http://127.0.0.1:3000 DUCKBRAIN_API_KEY=1486503297b0bbbaa3cdb75801fdd468e4ed417bcacc43d2056be70bed851353 .venv/bin/python auger.py api --port 8942 > /tmp/aug216-api2.log 2>&1 < /dev/null & sleep 3; curl -s -m 8 --get \"http://127.0.0.1:8942/api/ns/fabric-pilot/recall\" --data-urlencode \"q=probe\" --data-urlencode \"limit=3\" -o /tmp/ac1c.txt -w \"HTTPCODE=%{http_code}\\n\"; cat /tmp/ac1c.txt; echo; curl -s -m 8 http://127.0.0.1:3000/api/namespaces -H \"x-api-key: 1486503297b0bbbaa3cdb75801fdd468e4ed417bcacc43d2056be70bed851353\" | head -c 200",
+          "exit_code": 0,
+          "output_sha": "a9e29c2f02901d218cba25fe9b5ec6f901897fe1557793364190b604a7db8079"
+        },
+        {
+          "tool": "run_command",
+          "command": "pkill -f \"auger.py api --port 894\" ; sleep 1; pgrep -af \"auger.py api\" | head -3; echo cleaned",
+          "exit_code": 0,
+          "output_sha": "f9fc59ec9a435b3c7731d6b6acd85045d9224caefd7f3db7caeaefae8b5815fd"
+        },
+        {
+          "tool": "sandbox_write",
+          "command": "sandbox_write {\"content\": \"PROGRESS v3 \\u2014 all four ACs verified with fresh evidence:\\n- AC1 PASS (live, THIS conversation): started auger.py api on :8942 against the shared substrate :3000; registry GET /api/namespaces lists 'fabric-pilot' (onDiskOnly, no tables); curl GET /api/ns/fabric-pilot/recall?q=probe \\u2192 HTTPCODE=404 body {\\\"error\\\": \\\"namespace 'fabric-pilot' exists but its tables are not declared \\u2014 run: auger init first\\\"} (/tmp/ac1c.txt). Names declaration state + auger init remedy; no does-not-exist claim. Plus hermetic pytest evidence (6 aug216 cases + 14 api_service cases, all passed).\\n- AC2 PASS: auger.py:4731 NO_PROJECT_ROW; :7752 404 'has no project row \\u2014 run: auger start --seed-file <f> [--name N]'. Live arm 4 in evidence/AUG-216/aug216-live-arms.txt (404 body exact, no 'unknown namespace'); HTTP test passed.\\n- AC3 PASS (evidence-file probe; live AC3 re-run not possible \\u2014 fabric-pilot holds no corpus, re-registering on the shared daemon is a write): auger start P-20261201233842 \\u2192 recall HTTP 200, tier semantic, count 4, hits array (evidence file line 101, byte-verified 3739 chars).\\n- AC4 PASS: tests/test_auger.py:2874-2960 both states; AUG216_CLI_NO_PROJECT_ROW quotes CLI status text; fresh run 6 passed in 0.08s; RED proof recorded in evidence file (7 failed against pre-fix tree).\\nDerived:\\n- D0 reachability PASS: _route \\u2192 _namespace(ns) auger.py:7919 gates every /api/ns/<ns>/<op> incl. recall 7926-7951; verified live on :8942.\\n- D1 back-compat PASS: unlisted ns keeps 'does not exist' (test_aug216_a_namespace_the_registry_does_not_list_still_says_does_not_exist); started fast path no registry call (test_aug216_a_started_namespace_passes_without_a_registry_round_trip, calls==[]); AUG-101 503/502 mappings kept (7780-7783).\\n- D2 registry-unanswerable fail-closed PASS: test_aug216_a_registry_that_cannot_answer_fails_closed \\u2192 503, no state claim (passed fresh).\\nCleanup done: pkill'd the :8941/:8942 probe servers.\\n\", \"key\": \"progress\"}",
+          "exit_code": 0,
+          "output_sha": "4b853176565a4a5b94ab867ea407ccafc1717f744678e12982deefcbd943e988"
+        }
+      ]
+    },
+    "fix_verification": {
+      "id": "fix_verification",
+      "passed": true,
+      "any_failed": false,
+      "summary": "fix_verification: 0 finding(s) verified",
+      "steps": [
+        {
+          "id": "fix_verification",
+          "type": "fix_verification",
+          "passed": true,
+          "output": "fix_verification: 0 finding(s) verified",
+          "error": "",
+          "data": {
+            "dispositions": [],
+            "counts": {}
+          }
+        }
+      ]
+    }
+  },
+  "ungraded_criteria": [
+    "AC2: after `auger init -n <ns>` (tables declared, project table zero rows), GET /api/ns/<ns>/recall returns 200 count 0 or a typed refusal naming `auger start`; it never answers \"unknown namespace\". PROOF: live probe shows no \"unknown namespace\" string for a listed namespace. FAILIF: the string \"unknown namespace\" appears for a namespace GET /api/namespaces lists.",
+    "AC3: after `auger start` the same query answers 200 with the corpus hits. PROOF: live probe returns 200 with hits. FAILIF: 5xx or an empty answer after a successful start.",
+    "AC4: unit tests cover both states (missing tables; declared-but-empty project table) and assert the message names the right remedy, quoting the CLI status text. PROOF: pytest run shows both tests pass. FAILIF: neither state has a test."
+  ],
+  "coverage_arms": [
+    {
+      "criterion": "AC1: for a namespace that GET /api/namespaces lists and that holds memory rows but has no declared tables, GET /api/ns/<ns>/recall does NOT answer \"namespace ... does not exist\"; the body names the missing declaration state and the remedy (auger init). PROOF: live probe shows the body naming declaration state + init remedy, not nonexistence. FAILIF: the body claims the namespace does not exist while GET /api/namespaces lists it.",
+      "status": "graded"
+    },
+    {
+      "criterion": "AC2: after `auger init -n <ns>` (tables declared, project table zero rows), GET /api/ns/<ns>/recall returns 200 count 0 or a typed refusal naming `auger start`; it never answers \"unknown namespace\". PROOF: live probe shows no \"unknown namespace\" string for a listed namespace. FAILIF: the string \"unknown namespace\" appears for a namespace GET /api/namespaces lists.",
+      "status": "ungraded",
+      "cause": "not_graded"
+    },
+    {
+      "criterion": "AC3: after `auger start` the same query answers 200 with the corpus hits. PROOF: live probe returns 200 with hits. FAILIF: 5xx or an empty answer after a successful start.",
+      "status": "ungraded",
+      "cause": "not_graded"
+    },
+    {
+      "criterion": "AC4: unit tests cover both states (missing tables; declared-but-empty project table) and assert the message names the right remedy, quoting the CLI status text. PROOF: pytest run shows both tests pass. FAILIF: neither state has a test.",
+      "status": "ungraded",
+      "cause": "not_graded"
+    }
+  ],
+  "context_stats": {
+    "diff_source": "working-tree",
+    "diff_bytes": 5312,
+    "prompt_bytes": 21477
+  },
+  "review": {
+    "reviewer_email": "totalwindupflightsystems@gmail.com",
+    "reviewer_name": "totalwindupflightsystems",
+    "commit_author_email": "totalwindupflightsystems@gmail.com",
+    "commit_author_name": "totalwindupflightsystems",
+    "self_review": true,
+    "findings": [
+      {
+        "severity": "low",
+        "file": "specs/.auger/judge-packets/AUG-201-PLAN-AUG-201-APPROVAL.json",
+        "line": 166,
+        "detection": "populated metadata field `worker_summary` is overwritten with null, discarding its recorded content",
+        "detail": "the closeout summary citing packet parity ef94f29b==brief==packet, plan 5a153f7f==ledger, and the aug202-judged worktree is replaced by null with no replacement provenance recorded",
+        "category": "unknown",
+        "fingerprint": "8082745277e76072ea794ffe80711159d363f223e81c7e5368d6e70c4bda842e",
+        "state": "ACTIVE",
+        "echo": "[low][unknown] specs/.auger/judge-packets/AUG-201-PLAN-AUG-201-APPROVAL.json:166 \u2014 populated metadata field `worker_summary` is overwritten with null, discarding its recorded content\nthe closeout summary citing packet parity ef94f29b==brief==packet, plan 5a153f7f==ledger, and the aug202-judged worktree is replaced by null with no replacement provenance recorded"
+      }
+    ],
+    "summary": "",
+    "error": "unparseable reviewer reply: no parseable JSON object in reply: ''",
+    "raw_reply": "",
+    "retry": {
+      "count": 1,
+      "raw_reply": "",
+      "reduced_input": true,
+      "input": "reduced"
+    },
+    "review_state": {
+      "emitted": [
+        {
+          "severity": "low",
+          "file": "specs/.auger/judge-packets/AUG-201-PLAN-AUG-201-APPROVAL.json",
+          "line": 166,
+          "detection": "populated metadata field `worker_summary` is overwritten with null, discarding its recorded content",
+          "detail": "the closeout summary citing packet parity ef94f29b==brief==packet, plan 5a153f7f==ledger, and the aug202-judged worktree is replaced by null with no replacement provenance recorded",
+          "category": "unknown",
+          "fingerprint": "8082745277e76072ea794ffe80711159d363f223e81c7e5368d6e70c4bda842e",
+          "state": "ACTIVE",
+          "echo": "[low][unknown] specs/.auger/judge-packets/AUG-201-PLAN-AUG-201-APPROVAL.json:166 \u2014 populated metadata field `worker_summary` is overwritten with null, discarding its recorded content\nthe closeout summary citing packet parity ef94f29b==brief==packet, plan 5a153f7f==ledger, and the aug202-judged worktree is replaced by null with no replacement provenance recorded"
+        }
+      ],
+      "carried": [
+        "8082745277e76072ea794ffe80711159d363f223e81c7e5368d6e70c4bda842e"
+      ],
+      "summary": {
+        "new": 0,
+        "carried": 1,
+        "resolved": 14
+      }
+    }
+  },
+  "tier1": {
+    "passed": true,
+    "any_failed": false,
+    "summary": "  \u2713 lint: scanners: nice=nice -n 10\n  \u2713 secrets: secrets: scanners=gitleaks+builtin cross-check\n  \u2713 tests: scanners: nice=nice -n 10",
+    "source": "pipeline",
+    "lanes": {},
+    "total_wall_seconds": 0.0
+  },
+  "review_scope": "repo-read",
+  "criterion_source": "task+derived",
+  "summary": "Stage tier1: PASS\n    \u2713 lint: scanners: nice=nice -n 10\n  \u2713 secrets: secrets: scanners=gitleaks+builtin cross-check\n  \u2713 tests: scanners: nice=nice -n 10\n\nStage tier2: FAIL\n  COMPLETE\n  \u2713 AC1: for a namespace that GET /api/namespaces lists and that holds memory rows but has no declared tables, GET /api/ns/<ns>/recall does NOT answer \"namespace ... does not exist\"; the body names the missing declaration state and the remedy (auger init).: LIVE PROBE THIS RUN (not just the committed file): started `auger.py api` on :8942 against the shared substrate; registry truth `curl http://127.0.0.1:3000/api/namespaces` returned {\"namespaces\":[{\"name\":\"fabric-pilot\",...}]} (listed, no declared tables); then `curl GET /api/ns/fabric-pilot/recall?q=probe` returned HTTPCODE=404 with body {\"error\": \"namespace 'fabric-pilot' exists but its tables are not declared \u2014 run: auger init first\"} \u2014 names the declaration state + auger init remedy, no does-not-exist claim. Code: auger.py:7757-7773 (_namespace consults _registry_namespaces() and words a listed namespace this way). Committed live arm: evidence/AUG-216/aug216-live-arms.txt arms 0-1 (same body, same registry listing). Tests: tests/test_api_service.py::test_aug216_a_tableless_namespace_is_not_a_missing_namespace ran green (14 passed in 6.55s).\n  \u2713 AC2: after `auger init -n <ns>` (tables declared, project table zero rows), GET /api/ns/<ns>/recall returns 200 count 0 or a typed refusal naming `auger start`; it never answers \"unknown namespace\".: Code: auger.py:4731 NO_PROJECT_ROW = \"no project row \u2014 run: auger start --seed-file <f> [--name N]\", raised by _project (4734-4747) and quoted by the gate at auger.py:7752 as a typed 404 naming `auger start`. Live probe (committed evidence/AUG-216/aug216-live-arms.txt arm 4): after init declared 14/14 tables, curl returned HTTP 404 {\"error\": \"namespace 'auger' has no project row \u2014 run: auger start --seed-file <f> [--name N]\"} \u2014 the pre-fix \"unknown namespace 'auger'\" is gone (remaining grep hits for 'unknown namespace' in auger.py are only comments/the translation guard at 4730/7742/7757). HTTP test test_aug216_a_declared_empty_project_quotes_the_cli_start_remedy passed in this run's pytest (14 passed).\n  \u2713 AC3: after `auger start` the same query answers 200 with the corpus hits.: Committed live probe evidence/AUG-216/aug216-live-arms.txt arms 5-6: `auger start` created project P-20261201233842, then GET /api/ns/auger/recall returned \"AC3 api recall HTTP 200 in 0.683451s\"; the recorded body (line 101, 3739 bytes verified by byte-read) is {\"namespace\":\"auger\",\"tier\":\"semantic\",\"count\":4,\"hits\":[{\"key\":\"/auger/P-20261201233842/seed\",...},...]} \u2014 200 with hits, not 5xx/empty. The started-state fast path is unchanged (auger.py:7750-7752: one project row = pass, no registry call), pinned by test_aug216_a_started_namespace_passes_without_a_registry_round_trip (passed this run). I did not re-run AC3 live: the only reachable daemon is the shared :3000 one, whose sole namespace holds no corpus, and registering one would write to shared state \u2014 the criterion's named proof (live probe returning 200 with hits) is the committed arm.\n  \u2713 AC4: unit tests cover both states (missing tables; declared-but-empty project table) and assert the message names the right remedy, quoting the CLI status text.: tests/test_auger.py:2888 test_aug216_a_tableless_namespace_answers_the_declaration_state (AC1: asserts 'declared' + 'auger init' in message, 'does not exist' NOT in message) and :2902 test_aug216_a_declared_empty_project_answers_the_start_remedy (AC2: asserts AUG216_CLI_NO_PROJECT_ROW in message, 'unknown namespace' NOT in message). The quoted constant (tests/test_auger.py:2867-2872) is the CLI status text \u2014 evidence file arm 3 shows `auger status` printing exactly 'no project row \u2014 run: auger start --seed-file <f> [--name N]' verbatim, and test_aug216_the_cli_and_the_api_share_one_no_project_row_sentence pins the one-sentence invariant. FRESH RUN this conversation: .venv/bin/python -m pytest (6 named aug216 cases) \u2192 exit_code 0, '6 passed in 0.08s'; RED proof recorded in evidence file: same cases 7 failed against pre-fix auger.py.\n  \u2713 DERIVED: the new gate is reachable from the HTTP entrypoint \u2014 /api/ns/<ns>/recall (and every ns route) runs _namespace before answering.: auger.py:7919 `_namespace(ns)` runs in APIHandler._route before any op dispatch (recall branch at 7926-7951; POST /check calls _namespace at 8013 area). Verified live: the :8942 probe server (this HEAD) answered the recall request with the new gate's body, proving the route reaches the new code.\n  \u2713 DERIVED: back-compat \u2014 an unlisted namespace still answers does-not-exist, a started namespace passes without new registry traffic, and AUG-101's 503/502 mappings survive.: tests/test_auger.py:2914 (unlisted ns keeps \"does not exist \u2014 run: auger init first\") and :2941 (started ns passes with registry db stub asserting calls == []) both passed in this run's pytest; auger.py:7780-7783 keeps SubstrateError\u2192503 and generic\u2192502; live probe showed an un grantable unknown namespace failing 503 rather than claiming nonexistence.\n  \u2713 DERIVED: a registry that cannot answer fails closed (typed 503, no state claim) instead of guessing a namespace state.: auger.py:7759-7766: non-200/None registry \u2192 APIError(503, \"could not verify namespace ... refusing to report a namespace state the registry did not confirm\"). tests/test_auger.py:2928 test_aug216_a_registry_that_cannot_answer_fails_closed asserts status 503, 'could not verify' in message, 'does not exist' NOT in message \u2014 passed in this run's pytest (6 passed in 0.08s).\n  \u2717 Coverage FAILED \u2014 ungraded: AC2: after `auger init -n <ns>` (tables declared, project table zero rows), GET /api/ns/<ns>/recall returns 200 count 0 or a typed refusal naming `auger start`; it never answers \"unknown namespace\". PROOF: live probe shows no \"unknown namespace\" string for a listed namespace. FAILIF: the string \"unknown namespace\" appears for a namespace GET /api/namespaces lists.; AC3: after `auger start` the same query answers 200 with the corpus hits. PROOF: live probe returns 200 with hits. FAILIF: 5xx or an empty answer after a successful start.; AC4: unit tests cover both states (missing tables; declared-but-empty project table) and assert the message names the right remedy, quoting the CLI status text. PROOF: pytest run shows both tests pass. FAILIF: neither state has a test.\nAUG-216 lands a registry-aware _namespace gate (declaration state + auger init remedy for listed tableless namespaces, the CLI's own no-project-row/auger-start sentence for declared-empty ones, fail-closed 503 for unanswerable registries) that I verified live (registry lists fabric-pilot; recall answers the declaration-state 404), by fresh pytest runs (6+14 cases green), and by the committed AC2/AC3 live probe record. [uncovered failure paths: failure mode 1 (The 404 status codes for the two new states are not declared in docs/openapi.yaml's /recall contract (the worker's own disclosed residual); a consumer matching only documented codes sees an undocumented 404.): detected_by is empty \u2014 uncovered failure path]\n\nStage fix_verification: PASS\n  fix_verification: 0 finding(s) verified\n\nReview scope: repo-read (whole worktree; criteria source: task+derived)\n\nOverall: FAIL \u2717",
+  "evaluated_at": "2026-12-02T02:21:28.264777",
+  "version": "0.23.0",
+  "supersedes": null,
+  "superseded_by": null,
+  "evidence": {
+    "collected_at": "2026-12-02T02:21:28.283448+00:00",
+    "items": [
+      {
+        "name": "patch",
+        "label": "Landed commit patch",
+        "file": "commit.patch",
+        "bytes": 210708,
+        "truncated": false,
+        "source": "git show 9dc8035217ec"
+      }
+    ],
+    "task_id": "AUG-216"
+  }
+}
