@@ -4723,18 +4723,24 @@ def cmd_init(a):
     return 0
 
 
+#: The ONE sentence for "the `project` table exists and holds no row": the namespace exists,
+#: the project was never started. `_project` raises it for the CLI verbs; the HTTP adapter's
+#: `_namespace` gate quotes it (AUG-216) so the two surfaces cannot drift apart on the state
+#: dogfood run 20 measured (`auger status` already named it correctly while `/recall` said
+#: "unknown namespace" for the same namespace).
+NO_PROJECT_ROW = "no project row — run: auger start --seed-file <f> [--name N]"
+
+
 def _project(ns, pid=None):
     if pid:
         rows = select(ns, "project", f"id=eq.{pid}")
         if not rows:
-            raise SystemExit(
-                "no project row — run: auger start --seed-file <f> [--name N]"
-            )
+            raise SystemExit(NO_PROJECT_ROW)
         return rows[0]
 
     rows = select(ns, "project", "order=created_at.desc")
     if not rows:
-        raise SystemExit("no project row — run: auger start --seed-file <f> [--name N]")
+        raise SystemExit(NO_PROJECT_ROW)
     if len(rows) > 1:
         current = rows[0]
         raise SystemExit(
@@ -7704,16 +7710,69 @@ class APIError(Exception):
         super().__init__(message)
 
 
+def _registry_namespaces() -> tuple[int, list[str] | None]:
+    """Ask the DuckBrain registry which namespaces exist (AUG-216).
+
+    `GET /api/namespaces` is the registry truth `auger status`/`init` already consult, and it is
+    the fact the dogfood row measures the two 404s against: a namespace listed there EXISTS even
+    with zero declared tables and zero project rows. `names` is None when the registry itself did
+    not answer 200, so a caller can tell "not listed" from "could not ask" and refuse instead of
+    guessing a state.
+    """
+    st, body, _ = db("/api/namespaces")
+    if st != 200:
+        return st, None
+    if isinstance(body, dict):
+        body = body.get("namespaces", [])
+    if not isinstance(body, list):
+        return st, []
+    return st, [n.get("name") for n in body if isinstance(n, dict) and n.get("name")]
+
+
 def _namespace(ns: str) -> None:
+    """Gate an ``/api/ns/<ns>/...`` read: the namespace must exist AND hold a project row.
+
+    AUG-216: the pre-fix gate asked ONE question — ``select project limit=1`` — and both of its
+    failure shapes were wrong for a namespace that exists but was never ``init``ed or ``start``ed:
+
+      * a namespace with no DECLARED tables answers 404 to that table select, and the transport
+        guard words a table 404 as "namespace ... does not exist" — echoed verbatim as a 404 even
+        though ``GET /api/namespaces`` lists the namespace (dogfood run 20, arm 1);
+      * a namespace whose project table is DECLARED and merely EMPTY returns ``[]``, which the
+        gate called "unknown namespace" (arm 2) — the namespace exists; the project row every
+        route hangs its reads on is what is missing, and the caller got no path forward.
+
+    Each state now answers in its own words with its own remedy, and the third state — a
+    namespace the registry does NOT list — keeps the CLI's "does not exist — run: auger init
+    first". A registry that cannot answer neither invents a state nor echoes the table 404's
+    claim: it refuses fail-closed.
+    """
     try:
         if not select(ns, "project", "select=id&limit=1"):
-            raise APIError(404, f"unknown namespace {ns!r}")
+            raise APIError(404, f"namespace {ns!r} has {NO_PROJECT_ROW}")
     except APIError:
         raise
     except SystemExit as exc:
         message = str(exc)
         if "does not exist" in message or "unknown namespace" in message:
-            raise APIError(404, message) from exc
+            # A 404 from a TABLE select means "this table is not declared", NOT "the namespace
+            # is absent" — ask the registry before repeating the claim.
+            st, names = _registry_namespaces()
+            if st != 200 or names is None:
+                raise APIError(
+                    503,
+                    f"could not verify namespace {ns!r} in the registry (status {st}); "
+                    "refusing to report a namespace state the registry did not confirm",
+                ) from exc
+            if ns in names:
+                raise APIError(
+                    404,
+                    f"namespace {ns!r} exists but its tables are not declared — "
+                    "run: auger init first",
+                ) from exc
+            raise APIError(
+                404, f"namespace '{ns}' does not exist — run: auger init first"
+            ) from exc
         raise APIError(503, message or "substrate unavailable") from exc
     except Exception as exc:
         raise APIError(502, f"substrate read failed: {exc}") from exc

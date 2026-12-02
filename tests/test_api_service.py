@@ -225,9 +225,72 @@ def test_unknown_namespace_is_typed_404(api, monkeypatch):
             SystemExit("namespace 'missing' does not exist — run: auger init first")
         ),
     )
+    # AUG-216: the gate now asks the registry before repeating a TABLE 404 as a namespace claim.
+    # A namespace the registry does NOT list keeps the typed "does not exist" refusal — and the
+    # registry stand-in keeps this case hermetic instead of reaching for a real substrate.
+    monkeypatch.setattr(
+        auger,
+        "db",
+        lambda *a, **k: (200, {"namespaces": [{"name": "demo"}]}, {}),
+    )
     status, content_type, body = request(api, "/api/ns/missing/status")
     assert (status, content_type) == (404, "application/json")
     assert "does not exist" in json.loads(body)["error"]
+
+
+# ---------------------------------------------------------------- AUG-216: the two wrong 404s
+# Dogfood run 20 (2026-11-29) measured `/recall` answering twice for ONE namespace that
+# `GET /api/namespaces` lists: "does not exist" with the project table undeclared, then
+# "unknown namespace 'auger'" once it was declared and merely empty. Both arms below run the
+# REAL `_namespace` gate through the REAL HTTP server, so the body a caller sees is asserted
+# end to end, not just the exception the helper raises.
+
+
+def _aug216_registry_lists_auger(*_a, **_k):
+    """A `db` stand-in: the registry lists the namespace the dogfood run measured."""
+    return 200, {"namespaces": [{"name": "auger", "path": "/tmp/namespaces/auger"}]}, {}
+
+
+def test_aug216_a_tableless_namespace_is_not_a_missing_namespace(api, monkeypatch):
+    """AC1 over HTTP: listed in the registry, no declared tables — name the state, not absence."""
+    monkeypatch.setattr(auger, "_namespace", REAL_NAMESPACE_CHECK)
+    monkeypatch.setattr(auger, "db", _aug216_registry_lists_auger)
+    monkeypatch.setattr(
+        auger,
+        "select",
+        lambda *a, **k: (_ for _ in ()).throw(
+            SystemExit("namespace 'auger' does not exist — run: auger init first")
+        ),
+    )
+    status, content_type, body = request(api, "/api/ns/auger/recall?q=corpus")
+    assert (status, content_type) == (404, "application/json"), body
+    message = json.loads(body)["error"]
+    assert "declared" in message and "auger init" in message, message
+    assert "does not exist" not in message, message
+
+
+def test_aug216_a_declared_empty_project_quotes_the_cli_start_remedy(api, monkeypatch):
+    """AC2 over HTTP: declared project table, zero rows — the CLI's own "no project row"."""
+    monkeypatch.setattr(auger, "_namespace", REAL_NAMESPACE_CHECK)
+    monkeypatch.setattr(auger, "select", lambda *a, **k: [])
+    status, content_type, body = request(api, "/api/ns/auger/recall?q=corpus")
+    assert (status, content_type) == (404, "application/json"), body
+    message = json.loads(body)["error"]
+    assert "no project row — run: auger start --seed-file <f> [--name N]" in message, (
+        message
+    )
+    assert "unknown namespace" not in message, message
+
+
+def test_aug216_the_check_route_shares_the_gate(api, monkeypatch):
+    """The gate is shared: POST /check answers the same declared-but-empty state, not a 500."""
+    monkeypatch.setattr(auger, "_namespace", REAL_NAMESPACE_CHECK)
+    monkeypatch.setattr(auger, "select", lambda *a, **k: [])
+    status, _content_type, body = request(
+        api, "/api/ns/auger/check", {"question": "sample question"}
+    )
+    assert status == 404, body
+    assert "no project row" in json.loads(body)["error"], body
 
 
 def test_unreachable_substrate_fails_closed(api, monkeypatch):

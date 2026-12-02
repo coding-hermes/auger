@@ -1,0 +1,176 @@
+AUG-216 — auger api /recall: an existing namespace is not a missing one
+=======================================================================
+
+Tree measured: branch wt/AUG-216 @ a27e361 (base origin/main; auger.py + tests modified in
+this working tree, uncommitted at arm time — see the commit following this file).
+Host: Linux 7.0.0-43-generic, python 3.14.9 in the worktree `.venv` (uv, `-e '.[dev]'`).
+
+Substrate for every arm below: an ISOLATED DuckBrain `http` on 127.0.0.1:3936 with fresh
+scratch dirs — the exact recipe the row cites (dogfood fact 5) and the shared :3000 daemon was
+never written to or restarted:
+
+  DUCKBRAIN_DATA_DIR=/home/kara/.hermes/cache/scratch/aug216a/dd
+  DUCKBRAIN_NAMESPACES_PATH=/home/kara/.hermes/cache/scratch/aug216a/dd/namespaces
+  DUCKBRAIN_CONFIG_PATH=/home/kara/.hermes/cache/scratch/aug216a/dd/config.json
+  DUCKBRAIN_AUTH_FILE=/home/kara/.hermes/cache/scratch/aug216a/dd/auth.json   (scratch key)
+  node /home/kara/duckbrain/bin/duckbrain.js http --port 3936 --rate-limit=6000
+
+Disclosures, so the numbers are read honestly:
+  * Embedding backend: local LM Studio `text-embedding-qwen3-embedding-0.6b` (1024-d) at
+    http://100.99.183.108:1234/v1 — the same substitution dogfood run 20 disclosed (the shared
+    OpenRouter embedding key was over its daily cap then; not re-tested here). /health reports
+    embedding healthy for the arms and the AC3 tier measured `semantic`.
+  * The scratch daemon's per-IP rate limit was raised (100 -> 6000/min) on the ISOLATED
+    instance only: the live test suite's ~200-request battery drained the 100/min bucket and
+    crawled through 429 retries. This is a test-substrate provisioning choice, not a product or
+    shared-daemon change.
+  * Corpus: `scripts/recall_battery.py register --project code-factory` wrote 102/102 rows into
+    namespace `auger` before the arms — the same 102-row corpus dogfood run 20 used, so "holds
+    memory rows but no declared tables" is the same measured premise.
+
+-------------------------------------------------------------------------------
+0. Registry truth — GET /api/namespaces lists the namespace (the fact both old 404s denied)
+-------------------------------------------------------------------------------
+$ curl -s -m 15 http://127.0.0.1:3936/api/namespaces -H "x-api-key: $DUCKBRAIN_API_KEY"
+{"namespaces":[{"name":"auger","path":"/home/kara/.hermes/cache/scratch/aug216a/dd/namespaces/auger","isDefault":false}],"currentNamespace":"default"}
+HTTP 200
+
+-------------------------------------------------------------------------------
+1. AC1 PRE-INIT ARM — namespace exists + 102 memory rows, NO declared tables
+-------------------------------------------------------------------------------
+$ python auger.py -n auger api --port 8776          # (background; waited for /health)
+$ curl -s --get http://127.0.0.1:8776/api/ns/auger/recall \
+        --data-urlencode "q=how does the control host search fleet memory" --data-urlencode limit=5
+AC1 api recall HTTP 404 in 0.008225s
+{"error": "namespace 'auger' exists but its tables are not declared — run: auger init first"}
+
+AC1 verdict: the body names the DECLARATION state and the remedy (`auger init`), and does not
+claim the namespace is missing while GET /api/namespaces lists it. Pre-fix (dogfood run 20,
+40-api-recall-preinit-404.json) this same arm answered:
+  {"error": "namespace 'auger' does not exist — run: auger init first"}
+
+-------------------------------------------------------------------------------
+2. init — declare the 14 SDM tables (project table now exists, zero rows)
+-------------------------------------------------------------------------------
+$ python auger.py -n auger init
+INIT_RC=0
+namespace auger: existing
+declared: 14/14 tables -> assumption, break, bundle, bundle_member, decision, domain, edge,
+  escalation, facet, option, project, question, unknown, verdict
+wrote declarations: project, question, decision, option, break, escalation, assumption, unknown,
+  domain, edge, facet, bundle, bundle_member, verdict
+
+-------------------------------------------------------------------------------
+3. CLI status post-init/pre-start — the reference wording AC4 quotes
+-------------------------------------------------------------------------------
+$ python auger.py -n auger status            # rc=1, stderr tail:
+no project row — run: auger start --seed-file <f> [--name N]
+(matches dogfood run 20's 51-status-postinit.err verbatim; `_project` and the API gate now
+quote ONE constant, auger.NO_PROJECT_ROW, so they cannot drift)
+
+-------------------------------------------------------------------------------
+4. AC2 POST-INIT ARM — project table declared, zero project rows
+-------------------------------------------------------------------------------
+$ python auger.py -n auger api --port 8777
+$ curl -s --get http://127.0.0.1:8777/api/ns/auger/recall \
+        --data-urlencode "q=how does the control host search fleet memory" --data-urlencode limit=5
+AC2 api recall HTTP 404 in 0.004395s
+{"error": "namespace 'auger' has no project row — run: auger start --seed-file <f> [--name N]"}
+
+Same state through the shared gate, POST /check:
+$ curl -s -X POST http://127.0.0.1:8777/api/ns/auger/check \
+        -H 'Content-Type: application/json' -d '{"question":"is anything stored here"}'
+AC2 POST check HTTP 404
+{"error": "namespace 'auger' has no project row — run: auger start --seed-file <f> [--name N]"}
+
+AC2 verdict: typed refusal naming `auger start` as the remedy (the row accepts 200/count 0 OR
+this typed refusal), and the string "unknown namespace" is gone. Pre-fix (dogfood run 20,
+41-api-recall-postinit-404.json) this arm answered:
+  {"error": "unknown namespace 'auger'"}
+
+-------------------------------------------------------------------------------
+5. AC3 RECOVERY ARM — after a successful start, the same query answers 200 with corpus hits
+-------------------------------------------------------------------------------
+$ python auger.py -n auger start --name corpus-recall --seed-file <seed>
+project P-20261201233842 in namespace auger
+seed stored (154 chars) + embedded
+$ python auger.py -n auger api --port 8778
+$ curl -s --get http://127.0.0.1:8778/api/ns/auger/recall \
+        --data-urlencode "q=how does the control host search fleet memory" --data-urlencode limit=5
+AC3 api recall HTTP 200 in 0.683451s
+{"namespace": "auger", "query": "how does the control host search fleet memory", "limit": 5, "project": null, "tier": "semantic", "count": 4, "hits": [{"key": "/auger/P-20261201233842/seed", "score": 0.5, "content": "The corpus is registered for retrieval.\nA project row is what the HTTP api hangs its reads on.\nRecall over the namespace must find the registered blocks.\n", "timestamp": "2026-12-01T23:38:42.183Z"}, {"key": "/auger/AUG176-code-factory/CF-FLEET-MEMORY-2-ONE-NAMESPACE-AS-THE-OPERATO-S002", "score": 0.5, "content": "## 2. One namespace, as the operator specified — and what currently blocks it The design target is the operator's: **all factory nodes write to ONE namespace**, with the project and the ISO week carried in the key, so the control host can ask \"what happened across the fleet last week\" in a single query (owner, session `20261104_135659_747f8c` msg 6637174: *\"all factory nodes write to the same namespace but different tables per project and might be different tables per week per project … the goal is that the main hermes can search for things that have hapend across the fleet\"*). /factory/<project>/<YYYY-Www>/<lane>/<run_id> **The blocker is measured, not architectural.** DuckBrain's token is not scoped to a namespace today (CF-208: the same token returns 200 for `code-factory` *and* `tatara`). In a single shared namespace, any node holding a token could read every project's runs — including the security projects. So the implementation order is fixed: 1. scope the token to a namespace (CF-208), then 2. point every node at the one `factory` namespace, which is the design above. Until step 1 lands, a per-project namespace is a **temporary deviation**, not the design: R2 is written to `<project>`'s namespace and the query in §5 spans them by iterating namespaces. Any implementation that reads this page must say which of the two states it is in — `factory` (target) or `per-project` (interim) — in its own record, because the two produce different key spaces.", "timestamp": "2026-12-01T23:31:33.792Z"}, {"key": "/auger/AUG176-code-factory/CF-TRACE-8-INHERITED-DEFECTS-S008", "score": 0.4919354838709677, "content": "## 8. Inherited defects | id | what | |---|---| | CF-216 | `specs/ENVELOPE.md` matches neither implementation (timings and fields) | | CF-253 | a 1800 s stream timeout makes a stalled request look like a hung job — with `run_id` this is distinguishable | | CF-276 | `node-create.sh` does not stage `node-bus-worker.py`, so a fresh node may have no `CF_RUN_ID` consumer at all | | CF-208 | the DuckBrain token is not namespace-scoped, so R2 cannot be trusted as a cross-project index until it is |", "timestamp": "2026-12-01T23:31:39.081Z"}, {"key": "/auger/AUG176-code-factory/CF-FLEET-MEMORY-5-HOW-THE-CONTROL-HOST-SEARCHE-S008", "score": 0.4919354838709677, "content": "## 5. How the control host searches 1. **By week:** `list_keys` with prefix `/factory/<project>/<YYYY-Www>/` — cheap, exact, no embedding. 2. **By fleet and week:** prefix `/factory/` plus a filter on the `week` attribute. This is the query the owner asked for: *everything that happened last week, every project*. 3. **By meaning:** semantic `recall` over the `factory` namespace for \"why did the crier connect fail on Thursday\" — the embedding text of R2 is the one-line summary, so recall lands on the run, not on prose. 4. **Drill-down:** the `run_id` from R2 fetches R1 from the project's namespace, where the detail is. R2's embedding text is deliberately short — `\"<project>/<lane> <outcome> <week>: <one-line summary>\"` — because a long document in an index makes every recall return the index instead of the answer.", "timestamp": "2026-12-01T23:31:34.149Z"}]}
+AC3 api status HTTP 200
+{"namespace": "auger", "project_id": "P-20261201233842", "name": "corpus-recall",
+ "status": "open", "counts": {"decisions": 0, "options": 0, "escalations": 0, "unknowns": 0,
+ "domains": 0}, "confidence": {"min": 0, "max": 0, "mean": 0},
+ "pending_memory_warnings": [], "thin_decisions": []}
+
+AC3 verdict: 200, tier `semantic`, count 4 (dogfood run 20 measured 5 with its query set), and
+the hits are corpus/seed rows — not a 5xx, not empty. The gate's started-state fast path is
+unchanged (no registry round-trip: asserted by
+tests/test_auger.py::test_aug216_a_started_namespace_passes_without_a_registry_round_trip).
+
+-------------------------------------------------------------------------------
+6. AC4 TESTS — new unit coverage and the required selection
+-------------------------------------------------------------------------------
+$ .venv/bin/python -m pytest -q tests/test_auger.py -k aug216
+6 passed, 373 deselected in 1.31s
+   (tableless state names the declaration state + `auger init`, never "does not exist";
+    declared-but-empty quotes NO_PROJECT_ROW and never "unknown namespace";
+    the true-missing arm keeps the CLI's "does not exist — run: auger init first";
+    a registry that cannot answer is a typed 503 and repeats no claim;
+    the started namespace passes with NO extra registry call;
+    `_project` and the API gate share ONE sentence.)
+
+$ .venv/bin/python -m pytest -q tests/test_api_service.py -k 'aug216 or unknown_namespace'
+4 passed, 10 deselected in 2.03s
+   (REAL APIHandler over real HTTP: AC1 body, AC2 body, the shared POST /check gate, and the
+    still-correct typed 404 for a namespace the registry does not list.)
+
+$ AUGER_TEST_LOCK=<scratch>/pytest.lock DUCKBRAIN_URL=http://127.0.0.1:3936 \
+  DUCKBRAIN_API_KEY=<scratch> DUCKBRAIN_NAMESPACES_PATH=<scratch>/dd/namespaces \
+  .venv/bin/python -m pytest -q tests/test_auger.py -k 'api or recall or namespace'
+49 passed, 330 deselected in 342.68s (0:05:42)      # 0 skipped — live arms ran against :3936
+
+RED proof (the fix is load-bearing): with auger.py reverted to a27e361 and the same new tests
+kept, the same selection-fragment run reported:
+  7 failed, 3 passed, 383 deselected
+  FAILED test_aug216_a_tableless_namespace_answers_the_declaration_state
+  FAILED test_aug216_a_declared_empty_project_answers_the_start_remedy
+  FAILED test_aug216_a_registry_that_cannot_answer_fails_closed
+  FAILED test_aug216_the_cli_and_the_api_share_one_no_project_row_sentence
+  FAILED test_aug216_a_tableless_namespace_is_not_a_missing_namespace
+  FAILED test_aug216_a_declared_empty_project_quotes_the_cli_start_remedy
+  FAILED test_aug216_the_check_route_shares_the_gate
+then the fixed auger.py was restored and the same 10 cases passed again.
+
+$ ruff check auger.py tests/test_auger.py tests/test_api_service.py
+All checks passed!
+$ .venv/bin/python -m py_compile auger.py
+(exit 0)
+
+-------------------------------------------------------------------------------
+What changed, precisely
+-------------------------------------------------------------------------------
+auger.py
+  * `NO_PROJECT_ROW` — one constant for the sentence `auger status` prints when the project
+    table exists and holds no row; `_project` raises it and the HTTP gate quotes it.
+  * `_registry_namespaces()` — asks `GET /api/namespaces` (the registry truth the ACs name)
+    and returns (status, names-or-None), so "not listed" and "could not ask" stay distinct.
+  * `_namespace()` — a table 404 is no longer echoed as a namespace claim: the gate now asks
+    the registry and answers the DECLARATION state ("exists but its tables are not declared —
+    run: auger init first") for a listed namespace, keeps the CLI's "does not exist — run:
+    auger init first" only for an unlisted one, names the empty-project state with the CLI's
+    own "no project row — run: auger start --seed-file <f> [--name N]", and fails closed
+    (503, no claim) when the registry cannot answer. The SubstrateError -> 503 and the
+    generic -> 502 mappings (AUG-101) are untouched.
+
+Residuals / not proven here
+  * The 404 status for these states is the pre-existing route shape (the frozen AUG-066
+    contract documents 200/400/503 for /recall and has always omitted the 404 a missing
+    namespace answers); this row fixes the CAUSE the body names, not the status-code surface.
+    A contract-doc pass to declare the 404 arms is follow-up work, not part of AUG-216.
+  * The shared :3000 daemon was deliberately not exercised (it was serving a live judge
+    battery); every live number above is from the isolated :3936 substrate.
+  * `auger serve`'s embeddings route is untouched (it has no project gate; dogfood run 20
+    already measured it answering 200 pre-init).
