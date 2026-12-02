@@ -1,0 +1,115 @@
+# auger dogfood — tick auger-dogfood-2026-12-02-16-14-05 — delivery 3 (provenance NO-OP)
+
+fire_id: 2026-12-02T13:16:00-05:00 (18:16:00Z)
+host: kara (master001), api_server lane, session 9ec844cc-6631-4029-a0de-127a16cb4dfd
+project row: auger-dogfood enabled=true disabled_at="" workdir=/home/kara/.hermes/stand-in/dogfood/auger
+tested HEAD: 2bce387b7409da1d62cc468ec0241098b074edd6 (origin/main == HEAD, 0 0)
+
+## 1. Dispatch census (this fire's identity)
+
+`grep -h "auger-dogfood-2026-12-02-16-14-05" ~/.hermes/logs/agent.log* | grep -c turn_context` -> 3
+
+turn_context lines (all history=0, model=deepseek-flash provider=openrouter platform=api_server,
+session 9ec844cc-6631-4029-a0de-127a16cb4dfd):
+- 2026-12-02 11:14:20,111  = delivery 1 (21st run product walk, commit 4cd528b)
+- 2026-12-02 12:52:14,218  = delivery 2 (provenance no-op, commit 2bce387)
+- 2026-12-02 13:16:00,923  = THIS fire -> delivery 3
+
+`grep -c "inbound message.*auger-dogfood-2026-12-02-16-14-05" gateway.log*` -> 0 in every file
+(scheduler-family shape: agent.turn_context is the census). One session_id for all three
+dispatches -> no foreign concurrent worker. Attributed count includes this fire => delivery 3.
+
+## 2. Product delta
+
+- `git rev-list --left-right --count HEAD...origin/main` -> `0	0` at 2bce387
+- `git status --porcelain` -> empty
+- `git diff --name-only 4cd528b..HEAD` (delivery 1's commit -> now):
+  .coding-hermes/dogfood-log.md
+  .coding-hermes/evidence/auger-dogfood-2026-12-02-16-14-05/delivery-2-noop.txt
+  => records-only; ZERO product paths changed.
+- Tree-wide `git diff --name-only 263cdeb..2bce387`:
+  .coding-hermes/board/events.jsonl
+  .coding-hermes/board/tasks.jsonl
+  .coding-hermes/dogfood-log.md
+  .coding-hermes/evidence/auger-dogfood-2026-12-02-16-14-05/{00-identity.txt,consumer-sweep.json,
+    delivery-2-noop.txt,duplicate-start-repro.txt,gate-red.txt,install-coverage.txt,multi-project.json,
+    probe-results.json}
+  docs/dogfood/2026-12-02-refusal-surface-integration.md
+  docs/dogfood/diagnostics.md
+  skills/auger-usage/SKILL.md
+
+No product arm re-walked and no perf re-measure: re-driving an unchanged tree measures the
+host, not the product (skill: duplicate-delivery rule). Delivery 1 (21st run) already completed
+the fresh product arm and left no open unverified clause.
+
+## 3. Install leg — COVERED, re-derived at the NEW tip (no new battery spent)
+
+battery: ~/.hermes/qa/evidence/auger/qa-20261202T102216Z (harness bunker-qa.sh, 29 evidence rows,
+created 2026-12-02T10:23:51Z; manifest evidence_sha256=6979f13379e51f91de27604c20fddbdeeaa633ab7428fb9373afd50073751f12)
+graded tree at launch: 263cdeb
+
+product-path allowlist diff 263cdeb..2bce387
+  (auger.py tests/ scripts/ pyproject.toml corpora/ specs/ docs/openapi.yaml docs/VERBS.md):
+  EMPTY  =>  the graded tree's product surface is byte-identical to this fire's tested HEAD.
+
+battery cell tally (29 rows): OK 16 / FAIL 4 / N/A 4 / SKIPPED 2 / UNVERIFIED 1 / INFO 1 / WARN 1
+FAIL + UNVERIFIED attribution (re-derived from evidence.jsonl, not inherited):
+- tests        FAIL  -> `1 failed, 255 passed, 221 skipped in 49.81s`; only red is
+                        tests/test_chd_full_corpus.py::test_reingest_is_byte_identical with
+                        PermissionError on /home/kara/specs/coding-hermes-director
+                        => OWNED by pending QA-AUGER-19 (clean-agent source-root class)
+- chaos-resource FAIL -> same single test under the 3G cap; detail says "NO kill/OOM signature in
+                        the log ... this is a suite result" and names only that test
+                        => same owner QA-AUGER-19, not a cap artifact
+- ci-pass      FAIL  -> native rc=1 = the same QA-AUGER-19 test; act leg fail = QA-6 stale-venv
+                        hygiene => QA-AUGER-18 (pending) / AUG-116 (complete)
+- ci-act       UNVERIFIED -> act hygiene QA-6 (removed stale agent-workspace venv before replay)
+                        => QA-AUGER-18 (pending)
+- upgrade      FAIL  -> `pip install auger==0.2.0` not found (tag-only release)
+                        => QA-AUGER-11-R4 (pending)
+No new rows: every red has an open owner row.
+
+## 4. AC-pin decay re-derived at 2bce387
+
+- AUG-223 (pending): anchor auger.py:4837 still carries
+  `pid = a.id or f"P-{datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S')}"`;
+  `grep -c DUPLICATE_KEY auger.py` -> 0 => defect LIVE, no in-tree fix citation.
+- AUG-224 (pending): `venv/bin/python -m pytest
+  tests/test_board_evidence_audit.py::test_no_complete_row_carries_a_fabricated_label -q`
+  -> 1 failed in 0.06s, "complete rows still claim unresolvable run labels:
+  [('AUG-116', 'qa-20261202T102216Z')]" => main still RED, guard still blocks commits.
+- AUG-217 (pending): docs pins hold — `grep -c recall_battery` -> 0 in README.md,
+  docs/VERBS.md, skills/auger-usage/SKILL.md, docs/SPEC-CORPUS.md (script lives at
+  scripts/recall_battery.py).
+- CORRECTION to a carried claim (records defect in the 2026-11-29 d2/d3 entries): the host red
+  `tests/test_chd_full_corpus.py::test_reingest_is_byte_identical` ("coverage-manifest.json is not
+  byte-identical across re-ingest") was carried as OWNED by pending AUG-204. AUG-204 is now
+  **complete**, and at 2bce387 the test PASSES on this host: `1 passed in 1.26s` (not skipped:
+  the canonical source root is readable here). The remaining red for that test is the clean-agent
+  PermissionError class only => QA-AUGER-19. No sibling filed.
+
+## 5. Board state at THIS fire (unchanged by deliveries 1-2)
+
+- tasks.jsonl: 336 rows, 336 distinct ids, 0 duplicates
+  statuses: complete 308 / pending 20 / done 4 / review 2 / blocked 2
+- tasks.jsonl mtime 2026-12-02 12:45:02 -05, events.jsonl mtime 12:45:26 -05 (both predate
+  delivery 2's 12:52 fire and this one's 13:16 fire)
+- events.jsonl: 834 rows, tolerant whole-stream parse OK
+- remote blob parity: `git hash-object .coding-hermes/board/tasks.jsonl` =
+  a3e6521c429606fa8b762891376a5542b8935804 = `git rev-parse origin/main:.coding-hermes/board/tasks.jsonl`
+- AUG-223 and AUG-224 each pending on the remote board blob with exactly 1 task_created event
+  (total 2 events for the pair at origin/main)
+- delivery 2's log entry present in `git show origin/main:.coding-hermes/dogfood-log.md`
+
+## 6. Residue
+
+- Auger-owned listeners: one leftover from a DELETED worktree —
+  pid 3401175 `.venv/bin/python auger.py api --port 18214`, started Dec 1 20:53:49,
+  cwd -> /home/kara/worktrees/auger-AUG-213 (deleted), ppid 2450017 = systemd --user (orphan).
+  LISTEN on 127.0.0.1:18214. Left running (not this lane's to kill; named for host hygiene).
+- No other auger process; 127.0.0.1:3000 is a node squatter (AUG-060 class), not auger.
+
+## 7. Verdict
+
+NO-OP on the product: unchanged tree, no new findings, zero rows filed. Delivery 1's rows
+(AUG-223, AUG-224) remain pending; install leg COVERED at the new tip by empty product-path diff.
