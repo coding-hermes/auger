@@ -6659,7 +6659,9 @@ def test_a_broken_verb_fails_exactly_one_named_test(tmp_path, live_service):
 # classified as blocked).
 
 
-def test_a_full_fleet_holder_blocks_the_child_into_a_named_skip(tmp_path, capsys):
+def test_a_full_fleet_holder_blocks_the_child_into_a_named_skip(
+    tmp_path, capsys, monkeypatch
+):
     """End to end: an injected full-fleet sync holder makes the real child a named skip.
 
     The decoy process's /proc cmdline matches conftest.FULL_FLEET_SYNC_MARKER — the
@@ -6668,7 +6670,18 @@ def test_a_full_fleet_holder_blocks_the_child_into_a_named_skip(tmp_path, capsys
     conftest), not by a stub. The child must convert its four live arms to skips, and
     the parent must classify that as a named skip carrying the blocked-by line, never
     the exact-shape AssertionError.
+
+    AUG-221: this test owns the ambient env its child observation runs under. The
+    child is spawned with `{**os.environ, ...}`, so an ambient AUGER_REQUIRE_LIVE=1
+    leaked into it and the copied conftest's session start raised the QA-AUGER-14
+    hard error (`ERROR: AUGER_BLOCKED_BY: full-fleet sync push pid N`, rc=4) instead
+    of printing the default skip sentinel — the `4 skipped` assertion below then
+    reded a GREEN tree (measured 2026-12-01: the only failure of 1020 passed /
+    4 skipped / 1 failed). The contract this test pins is the DEFAULT classification
+    (skip with reason); QA-AUGER-14's require-live branch is untouched in conftest
+    and is exercised by the ambient suite run, so the env is dropped for the child.
     """
+    monkeypatch.delenv("AUGER_REQUIRE_LIVE", raising=False)
     decoy = subprocess.Popen(
         [
             "/bin/bash",
