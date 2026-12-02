@@ -54,7 +54,9 @@ import json
 import math
 import os
 import re
+import select as _select_poll  # stdlib poller; this module's own select() owns the bare name
 import shlex
+import socket
 import sqlite3
 import shutil
 import subprocess
@@ -813,6 +815,10 @@ def select(ns: str, table: str, query: str = "") -> list:
 
     The caller's `limit`, when it passes one, still caps the result: `limit=1` is one row and one
     request, which is what the page-safe id reads (`next_id`, `decision_id_width`) depend on.
+
+    This function OWNS the module-scope name `select`, so the stdlib `select` module is imported
+    as `_select_poll` (top of file) — a plain `import select` here would be shadowed by this def
+    the moment the module finished loading.
     """
     return _select_paged(ns, table, query, strict=True)
 
@@ -1912,7 +1918,77 @@ def embedding_search(
     }
 
 
-class EmbeddingsHTTPHandler(BaseHTTPRequestHandler):
+# ---------------------------------------------------------------- AUG-213: never answer a gone peer
+#: AUG-212 taught both HTTP surfaces not to SHOUT when their write blew up, but the access line
+#: `send_response()` prints is emitted BEFORE the first byte goes out — so a route that decided on
+#: a 5xx while the peer was already gone still logged `GET ... 502 -`: a line for a response nobody
+#: received (judge 81142e51, 2026-11-26, on both `auger serve` and `auger api`). The only way not to
+#: answer a peer that is gone is to ASK the socket before answering — a peer that sent RST (or closed)
+#: leaves the descriptor readable, and the next receive either returns EOF or raises the reset, while
+#: a live idle peer leaves it unreadable and costs one `select` with a zero timeout.
+def _peer_gone(conn) -> bool:
+    """True when `conn`'s peer has already gone: a reset, a sticky socket error, or EOF.
+
+    Pending BYTES are a live peer — a pipelined request — and are never read here (`MSG_PEEK`),
+    so nothing this function does can eat a byte the request loop still needs. `SO_ERROR` is read
+    before the select because a reset parks the error on the descriptor; reading it CLEARS it, so
+    a True here is acted on immediately by the caller and never cached.
+    """
+    if conn is None:
+        return True
+    try:
+        if conn.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR):
+            return True
+        readable, _, _ = _select_poll.select([conn], [], [], 0)
+    except (OSError, ValueError):
+        return True
+    if not readable:
+        return False
+    try:
+        return conn.recv(1, socket.MSG_PEEK) == b""
+    except BlockingIOError:  # nothing to peek after all: the peer is still there
+        return False
+    except OSError:  # ECONNRESET et al: the peer reset the connection
+        return True
+
+
+class _NoPhantomResponse:
+    """AUG-213: neither the status NOR its access line is aimed at a peer that is already gone.
+
+    Two points ask the socket, because the line is printed before the write and a peer can be
+    gone at either one:
+
+      * `_peer_gone_before_response` — before a fallback body is even composed. A peer that reset
+        during a substrate read (the fast `SubstrateError` -> 502 fallback is exactly that shape)
+        gets no status and no line: the response is dropped where it is decided, not at the wire.
+      * `log_request` — `send_response()` logs the request line FIRST, so the write in
+        `end_headers()` cannot un-print it. Checking again here closes the gap between composing a
+        response and printing its line; the write itself is still guarded by AUG-212's
+        BrokenPipe/ConnectionReset arm and by each handler's own `OSError` swallow.
+
+    A CONNECTED client is untouched: `_peer_gone` is False, both hooks defer, and the route answers
+    with its real status — SubstrateError is never swallowed for a client that is still there.
+    """
+
+    def log_request(self, code="-", size="-"):
+        if _peer_gone(self.connection):
+            self._peer_gone_seen = True
+            self.close_connection = True
+            return
+        super().log_request(code, size)
+
+    def _peer_gone_before_response(self) -> bool:
+        """True — and this connection is retired — when the peer has already hung up."""
+        if getattr(self, "_peer_gone_seen", False):
+            return True
+        if _peer_gone(self.connection):
+            self._peer_gone_seen = True
+            self.close_connection = True
+            return True
+        return False
+
+
+class EmbeddingsHTTPHandler(_NoPhantomResponse, BaseHTTPRequestHandler):
     """The route's request handler: GET-only, JSON-only, and never a traceback on the wire.
 
     `protocol_version` is HTTP/1.1 and EVERY response — refusals included — carries a Content-Length,
@@ -2029,6 +2105,11 @@ class EmbeddingsHTTPHandler(BaseHTTPRequestHandler):
         self._send_json(200, embedding_search(ns, q, limit, project_id=project))
 
     def _send_json(self, status: int, payload: dict, headers: dict | None = None):
+        if self._peer_gone_before_response():
+            # AUG-213: the peer reset the connection while the route ran — a substrate read that
+            # fails fast (the SubstrateError -> 502 fallback) is exactly that shape. A status it
+            # cannot receive is a phantom access line, so nothing is composed and nothing is said.
+            return
         raw = json.dumps(payload).encode()
         try:
             self.send_response(status)
@@ -7838,7 +7919,7 @@ def namespace_status(ns: str, project_id: str | None) -> dict:
     }
 
 
-class APIHandler(BaseHTTPRequestHandler):
+class APIHandler(_NoPhantomResponse, BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     server_version = f"auger-api/{AUGER_VERSION}"
 
@@ -7846,6 +7927,10 @@ class APIHandler(BaseHTTPRequestHandler):
         print(f"{self.address_string()} {fmt % args}", file=sys.stderr, flush=True)
 
     def _send(self, status: int, body, content_type="application/json"):
+        if self._peer_gone_before_response():
+            # AUG-213: the peer reset the connection while the route ran. Writing the fallback
+            # status would log a 5xx the client never received; there is nobody left to answer.
+            return
         raw = (
             body.encode()
             if isinstance(body, str)
