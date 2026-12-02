@@ -130,6 +130,13 @@ def _err(description: str) -> dict:
     return _json_response(description, ERROR_REF)
 
 
+def _err_with_examples(description: str, examples: dict) -> dict:
+    """An error response whose one status carries more than one served body."""
+    response = _err(description)
+    response["content"]["application/json"]["examples"] = examples
+    return response
+
+
 def _op(
     operation_id: str,
     summary: str,
@@ -333,10 +340,20 @@ def build_spec() -> dict:
                 "Fetch one active authored XML specification block",
                 "Fetches a single block by its stable corpus id.",
                 {
-                    "200": _json_response("The requested spec block.", {"type": "object"}),
+                    "200": _json_response(
+                        "The requested spec block.", {"type": "object"}
+                    ),
                     "404": _err("The spec block does not exist."),
                 },
-                parameters=[NS_PARAM, {"name": "blockId", "in": "path", "required": True, "schema": {"type": "string"}}],
+                parameters=[
+                    NS_PARAM,
+                    {
+                        "name": "blockId",
+                        "in": "path",
+                        "required": True,
+                        "schema": {"type": "string"},
+                    },
+                ],
                 cli="curl /api/ns/<namespace>/specs/<blockId>",
             )
         },
@@ -396,6 +413,40 @@ def build_spec() -> dict:
                         {"$ref": "#/components/schemas/RecallResult"},
                     ),
                     "400": _err("q is blank, or limit is not an integer in range."),
+                    "404": _err_with_examples(
+                        "The namespace exists but is not ready for recall. A namespace "
+                        "listed in the registry whose tables are not declared answers "
+                        "the first body (remedy: `auger init`); one whose project table "
+                        "is declared and empty answers the second (remedy: `auger "
+                        "start`). Both use this status and a single `error` message, "
+                        "and neither claims the namespace is missing.",
+                        {
+                            "tables_undeclared": {
+                                "summary": (
+                                    "Listed in the namespace registry, but its tables "
+                                    "are not declared — run `auger init`."
+                                ),
+                                "value": {
+                                    "error": (
+                                        "namespace 'auger' exists but its tables are "
+                                        "not declared — run: auger init first"
+                                    )
+                                },
+                            },
+                            "project_not_started": {
+                                "summary": (
+                                    "Tables are declared, but the project table holds "
+                                    "no row — run `auger start`."
+                                ),
+                                "value": {
+                                    "error": (
+                                        "namespace 'auger' has no project row — run: "
+                                        "auger start --seed-file <f> [--name N]"
+                                    )
+                                },
+                            },
+                        },
+                    ),
                     "503": _err("The memory store could not be asked (fail-closed)."),
                 },
                 external=["embedding/search provider via the DuckBrain substrate"],
