@@ -8970,8 +8970,41 @@ def _spec_refuse_reference_cycles(by_id: dict) -> None:
             stack.append((target, iter(edges[target])))
 
 
-def _spec_validate_blocks(blocks: list) -> dict:
-    """Repository-wide ID and edge constraints. Returns the id -> block index."""
+# AUG-168: this file change carries its trace. The selection loader skipped an unreadable document
+# (AUG-146) and then misattributed any edge into it as "no block with that id"; the fix names the
+# skipped documents in the SAME typed refusal, and the corpus-wide verbs are byte-unchanged.
+# ch:trace row=AUG-168 spec=SPEC-VERBS-SELECTION-V1 test=tests/test_xml_specs.py doc=docs/SPEC-003-xml-specs.md evidence=evidence/AUG-168/red-proof.txt wave=none:no-wave-single-worker prompt=none:worker-brief-issued-out-of-band witness=none:self-verified-on-this-worktree verdict=none:pending-the-gate commit=none:this-commit memory=none:nothing-to-store
+def _spec_skipped_edge_note(skipped) -> str:
+    """Name the unreadable documents a SELECTION had to skip, for an edge it cannot prove (AUG-168).
+
+    A selection-scoped loader skips a document it could not read (AUG-146), so every block that
+    document would have declared is absent from the index BY CONSTRUCTION. Reporting such an edge as
+    a bare `no block with that id` states the opposite of what happened: the id may be written, in a
+    file this verb was never able to open. The skipped documents are the only candidates, and naming
+    each one with the code that refused it is the actionable half of the refusal — the author can
+    finish that file instead of hunting an id that looks misspelled.
+
+    Returns '' when nothing was skipped, so the corpus-wide verbs (which never tolerate an unreadable
+    document, and refuse at read time instead) keep their message byte-for-byte.
+
+    Paths and codes only: a `symlink-outside-root` refusal must never carry a byte of its target, and
+    this note is rendered from the refusal record, never from the file's content.
+    """
+    if not skipped:
+        return ""
+    named = ", ".join(f"{entry['file']} [{entry['code']}]" for entry in skipped)
+    count = len(skipped)
+    plural = "" if count == 1 else "s"
+    return f"; {count} unreadable document{plural} skipped by this selection could hold it: {named}"
+
+
+def _spec_validate_blocks(blocks: list, skipped=None) -> dict:
+    """Repository-wide ID and edge constraints. Returns the id -> block index.
+
+    `skipped` is the selection's unreadable-document list (AUG-168): an edge that resolves to nothing
+    then names the skipped files instead of claiming the id was never written. It defaults to None so
+    every existing caller — and every corpus-wide verdict, which never skips — is unchanged.
+    """
     by_id: dict = {}
     for block in blocks:
         previous = by_id.get(block["id"])
@@ -9002,7 +9035,8 @@ def _spec_validate_blocks(blocks: list) -> dict:
                 if found is None:
                     raise SpecError(
                         "unresolved-reference",
-                        f"{block['id']} {attribute}={target} (no block with that id)",
+                        f"{block['id']} {attribute}={target} (no block with that id)"
+                        f"{_spec_skipped_edge_note(skipped)}",
                     )
                 if target == block["id"]:
                     raise SpecError(
@@ -9201,7 +9235,7 @@ def load_spec_corpus(
         raise SpecError(
             "no-root-document", f"{root}: every document is included by another"
         )
-    _spec_validate_blocks(blocks)
+    _spec_validate_blocks(blocks, unreadable)
     # Layer 3 covers every document that was READ: a skipped (not-well-formed) file has no tree to
     # check, and a corpus-wide verb never gets here with one, because it refuses at read time.
     _spec_assert_schema_conformance(
@@ -9286,7 +9320,7 @@ def load_spec_corpus_indexed(
         raise SpecError(
             "no-root-document", f"{root}: every document is included by another"
         )
-    _spec_validate_blocks(blocks)
+    _spec_validate_blocks(blocks, unreadable)
     _spec_assert_schema_conformance(
         schema,
         [path for path in paths if path.relative_to(root).as_posix() in documents],

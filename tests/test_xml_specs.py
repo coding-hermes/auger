@@ -1545,7 +1545,9 @@ def test_the_documented_migration_example_validates(tmp_path: Path) -> None:
     assert out.strip() == "spec: 1 document(s), 2 block(s), 1 reference(s) ok", out
 
 
-def test_a_mutual_verifies_pair_is_the_refusal_the_document_quotes(tmp_path: Path) -> None:
+def test_a_mutual_verifies_pair_is_the_refusal_the_document_quotes(
+    tmp_path: Path,
+) -> None:
     """AUG-151 PASS: the doc states the one-side rule and quotes the loader's REAL refusal text."""
     doc = SCHEMA_DOC.read_text(encoding="utf-8")
     assert "declared on ONE side" in doc, (
@@ -1571,3 +1573,96 @@ def test_a_mutual_verifies_pair_is_the_refusal_the_document_quotes(tmp_path: Pat
     assert quoted[0] in err, (
         f"the document quotes {quoted[0]!r} but the loader now emits {err!r}"
     )
+
+
+# ------------------- AUG-168: a refusal names the document the SELECTION had to skip
+SELECTION_SKIP = FIXTURES / "selection-skip"
+
+
+def test_a_selection_refusal_names_the_skipped_document_that_could_hold_the_edge() -> (
+    None
+):
+    """AUG-168 direction 1 of 2: name the unreadable sibling instead of misattributing the edge.
+
+    `W-REQ-1` declares `depends-on="W-REQ-2"`, and W-REQ-2 is authored in `zz-broken.xml`, which is
+    not well-formed — so the selection-scoped loader skips it (AUG-146) and the edge cannot be
+    proved. Before AUG-168 the refusal said only "no block with that id", which reads as "this id was
+    never written" and sends an author hunting a typo while the real defect is an unreadable sibling.
+    The refusal keeps its typed code and exit code; what changes is that it NAMES the skipped file and
+    the code that skipped it, which is the only actionable half.
+
+    The corpus-wide verdict on the SAME corpus is pinned right after: skipping on a selection must
+    never soften `spec validate`, which still refuses the malformed file by name.
+    """
+    code, out, err = run_spec("list", str(SELECTION_SKIP), "--id", "W-REQ-1")
+    assert code == 2, (out, err)
+    assert out == "", f"the refusal wrote stdout: {out!r}"
+    assert "spec error (unresolved-reference)" in err, err
+    assert "W-REQ-1 depends-on=W-REQ-2" in err, err
+    assert "zz-broken.xml" in err, err
+    assert "unreadable" in err, err
+    assert "[invalid-xml]" in err, err
+
+    # AC1 names a real CLI invocation, so pin the PROCESS exit code and streams too: an in-process
+    # call cannot prove the refusal is a typed `spec error` rather than an uncaught traceback.
+    code, out, err = run_spec_process("list", str(SELECTION_SKIP), "--id", "W-REQ-1")
+    assert code == 2, (out, err)
+    assert out == "", out
+    assert "spec error (unresolved-reference)" in err, err
+    assert "zz-broken.xml" in err, err
+
+    # The corpus-wide refusal is unchanged (AC2): same code, exit 2, and it names the same file.
+    code, out, err = run_spec("validate", str(SELECTION_SKIP))
+    assert code == 2, (out, err)
+    assert out == "", out
+    assert "spec error (invalid-xml)" in err, err
+    assert "zz-broken.xml" in err, err
+    assert "unresolved-reference" not in err, err
+
+
+def test_an_unresolved_edge_with_nothing_skipped_keeps_the_plain_refusal(
+    tmp_path: Path,
+) -> None:
+    """AUG-168 direction 2 of 2: no skipped document, no skipped-document talk.
+
+    The note is only evidence when something WAS skipped. A corpus where the id is genuinely absent
+    must keep the exact message consumers and docs quote — no "unreadable", no "could hold it" — or
+    the diagnostic would cry unreadable-file on every ordinary typo and stop meaning anything.
+    """
+    corpus = write_corpus(
+        tmp_path / "corpus",
+        {
+            "a.xml": spec_document(
+                "PROBE-A",
+                requirement_block("W-REQ-1", attributes=' depends-on="W-REQ-404"'),
+            ),
+            "b.xml": spec_document("PROBE-B", requirement_block("W-REQ-2")),
+        },
+    )
+    code, out, err = run_spec("list", str(corpus), "--id", "W-REQ-1")
+    assert code == 2, (out, err)
+    assert out == ""
+    assert (
+        "spec error (unresolved-reference): "
+        "W-REQ-1 depends-on=W-REQ-404 (no block with that id)"
+    ) in err, err
+    assert "unreadable" not in err, err
+    assert "could hold it" not in err, err
+
+    # And the note is EDGE-triggered, not corpus-triggered: a corpus that DOES skip an unreadable
+    # sibling whose content nothing references still answers, and says nothing about the edge.
+    resolving = write_corpus(
+        tmp_path / "resolving",
+        {
+            "aa-selection.xml": spec_document(
+                "PROBE-RESOLVING",
+                requirement_block("W-REQ-1", attributes=' depends-on="W-REQ-2"'),
+                requirement_block("W-REQ-2"),
+            ),
+            "zz-broken.xml": MALFORMED,
+        },
+    )
+    code, out, err = run_spec("list", str(resolving), "--id", "W-REQ-1")
+    assert code == 0, (out, err)
+    assert "skipped 1 unreadable document(s)" in err, err
+    assert "could hold it" not in err, err
