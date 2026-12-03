@@ -6477,6 +6477,50 @@ def check_band_note(matched_id: str) -> str:
     )
 
 
+# CHD-027: the evidence window is everything the model is allowed to see, so it
+# has to carry the clauses the ranking actually retrieved. A flat 400-char slice
+# severed the answering clause of the top row on VOL-D 2.3 ("owns the selected
+# asset list" sits at offset 396), leaving the model to judge evidence it never
+# read. The top row now goes in full; the rest keep a wider cap that holds a
+# clause and its neighbourhood.
+EVIDENCE_WINDOW_CHARS = 2000
+
+# CHD-027: the same chunk text is stored under several sibling bundles (AUG176,
+# AUG176-CHD32, AUG176-CHD34), so a raw window can spend most of its slots
+# repeating one document and starve a distinct section that ranks barely lower.
+# The recall asks for headroom and the pool is collapsed before it is shown.
+EVIDENCE_FETCH_FACTOR = 3
+EVIDENCE_FETCH_CAP = 100
+
+
+def evidence_rows(hits, project_id=None):
+    """Collapse duplicate sibling-bundle copies, preferring the queried bundle.
+
+    Identical content (whitespace-normalised) collapses to its best-ranked row.
+    When a duplicate lives under the queried ``project_id`` prefix, that copy is
+    the one kept: it is the bundle the caller asked about. The surviving rows
+    keep their rank order and the count of collapsed rows is returned so the
+    caller can say so instead of silently shrinking the pool.
+    """
+    prefix = f"/auger/{project_id}/" if project_id else None
+    order = []
+    chosen = {}
+    collapsed = 0
+    for hit in hits:
+        text = " ".join(str(hit.get("content", "")).split())
+        digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
+        current = chosen.get(digest)
+        if current is None:
+            chosen[digest] = hit
+            order.append(digest)
+            continue
+        collapsed += 1
+        key = str(hit.get("key", ""))
+        if prefix and key.startswith(prefix):
+            chosen[digest] = hit
+    return [chosen[d] for d in order], collapsed
+
+
 def cmd_check(a):
     """Before asking: is this already answered by what we hold?
 
@@ -6494,8 +6538,9 @@ def cmd_check(a):
     """
     ns = a.namespace
     tier = retrieval_tier()
+    fetch_limit = min(max(a.limit * EVIDENCE_FETCH_FACTOR, a.limit), EVIDENCE_FETCH_CAP)
     try:
-        hits = recall(ns, a.question, limit=a.limit)
+        hits = recall(ns, a.question, limit=fetch_limit)
     except SubstrateError as exc:  # AUG-075: the store could not be asked
         print(f"substrate unavailable — cannot check: {exc}")
         print(
@@ -6506,8 +6551,24 @@ def cmd_check(a):
     if not hits:
         print("no stored evidence matched — treat as a new question")
         return 0
+    rows, collapsed = evidence_rows(hits, getattr(a, "project_id", None))
+    rows = rows[: a.limit]
+    if collapsed:
+        print(
+            f"pool: {collapsed} duplicate row(s) collapsed (identical content) "
+            f"— {len(rows)} distinct row(s) shown",
+            file=sys.stderr,
+        )
     evidence = "\n".join(
-        f"- {h.get('key')}: {h.get('content', '')[:400]}" for h in hits
+        "- "
+        + str(h.get("key"))
+        + ": "
+        + (
+            str(h.get("content", ""))
+            if i == 0
+            else str(h.get("content", ""))[:EVIDENCE_WINDOW_CHARS]
+        )
+        for i, h in enumerate(rows)
     )
     ans, err = jev(
         f"QUESTION UNDER CONSIDERATION:\n{a.question}\n\nSTORED EVIDENCE:\n{evidence}",
