@@ -298,6 +298,39 @@ export DUCKBRAIN_GIT_AUTHOR_EMAIL="you@example.com"
 The substrate reads these at boot and uses them for every JSONL commit it makes in the namespace
 directory. Without either the global config or the env vars, the substrate cannot write.
 
+## Making docs searchable (corpus retrieval)
+
+The `recall` verb reads whatever is already in a namespace. To put a *corpus* of project
+docs there, use the helper the dogfood runs use: `scripts/recall_battery.py
+register|census|run`. It ingests a project's spec/render tree into DuckBrain's memory
+store under the prefix `/auger/AUG176-<project>/` in the namespace `auger` (the namespace
+`AUGER_NS` selects; `auger` is the default). The verbs:
+
+```bash
+# once per corpus revision: copy the rendered docs into the memory store
+python3 scripts/recall_battery.py register --project code-factory
+# read back what landed: keys / rows / duplicate keys + the exact HTTP readback it used
+python3 scripts/recall_battery.py census --project code-factory
+# scored retrieval battery: per-query top-5 block hits
+python3 scripts/recall_battery.py run --project code-factory
+```
+
+Register is idempotent: a second run over the same corpus writes 0 new rows and reports
+`skipped_existing=N` (measured: first run 102 rows in 6.69s, second run 0 rows with
+`skipped_existing=102` for `--project code-factory`). Census then prints
+`keys=N rows=N duplicate_keys=0` and the exact readback command (the measured example
+above read back 102 keys / 102 rows / 0 duplicate keys).
+
+**Embedding requirement.** The quality half of this (ranked semantic hits) needs the
+substrate's embedding provider to be healthy: check `/health` and the
+`DUCKBRAIN_EMBEDDING_*` env knobs before you run `run`. When embeddings are unavailable,
+the lexical tier still works and `recall` names the tier, but the semantic hit rates in
+the battery are not reproducible — run the battery on a healthy substrate or accept a
+lexical-only result.
+
+**Never change `corpora/` by hand.** Those are ingested renderings, not source docs; edit
+the spec/docs in the owning project and re-register. See `corpora/README.md`.
+
 ## Where the data lives
 
 Nothing is stored in this repo. Every row lives in the DuckBrain namespace you name, as

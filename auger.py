@@ -4832,6 +4832,35 @@ def _project(ns, pid=None):
     return rows[0]
 
 
+#: AUG-223. `start` mints `P-<UTC second>`; two starts in the same wall-clock second race to the
+#: same primary key. DuckBrain's refusal is the raw substrate body (``Duplicate primary key for
+#: table project: id=... already exists, code: DUPLICATE_KEY``); the second seed simply vanished.
+#: This insert is the ONE retry point for that mint: on a duplicate-key 409 only, re-mint under a
+#: `-N` suffix. Any other failure (lock contention, validation, transport) stays loud.
+def _insert_project_row(ns: str, row: dict) -> dict:
+    base_pid = row["id"]
+    suffix = 0
+    while True:
+        attempt = dict(row)
+        if suffix:
+            attempt["id"] = f"{base_pid}-{suffix}"
+        try:
+            return insert(ns, "project", attempt)
+        except SystemExit as exc:
+            message = str(exc)
+            if (
+                "DUPLICATE_KEY" not in message
+                and "Duplicate primary key" not in message
+            ):
+                raise
+            suffix += 1
+            if suffix > 16:
+                raise SystemExit(
+                    f"project id mint exhausted retries ({base_pid} collided {suffix} times): "
+                    "the wall-clock id mint is persistently colliding — pass --id explicitly"
+                )
+
+
 def cmd_start(a):
     ns = a.namespace
     pid = a.id or f"P-{datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S')}"
@@ -4847,6 +4876,14 @@ def cmd_start(a):
         with open(a.seed_file, errors="replace") as f:
             seed = f.read()
     name = a.name or ns
+    if a.id:
+        existing_id = select_or_empty(ns, "project", f"id=eq.{a.id}&limit=1")
+        if existing_id:
+            raise SystemExit(
+                f"refused: project id {a.id!r} already exists "
+                f"({existing_id[0].get('name', '')!r}); nothing was written — "
+                "choose a different --id or rerun the setup script without it"
+            )
     existing = select(ns, "project", f"name=eq.{name}&limit=1")
     if existing:
         raise SystemExit(
@@ -4861,7 +4898,24 @@ def cmd_start(a):
         "status": "open",
         "created_at": datetime.now(timezone.utc).isoformat(),
     }
-    insert(ns, "project", row)
+    result = _insert_project_row(ns, row)
+    # The insert result is the substrate's POST echo; use its id when present so a
+    # -N collision suffix is the one the row and seed key actually carry.
+    minted = None
+    if isinstance(result, dict):
+        minted = result.get("id")
+        inner = result.get("row")
+        # Substrate POST echoes vary in nesting: the row itself, a list of rows,
+        # or a one-row list after our insert wrapper. Unwrap a bounded depth.
+        for _ in range(3):
+            if isinstance(inner, list) and inner:
+                inner = inner[0]
+            else:
+                break
+        if minted is None and isinstance(inner, dict):
+            minted = inner.get("id")
+    if minted:
+        pid = str(minted)
     if seed:
         # An empty seed has nothing to store or embed: POSTing it makes DuckBrain's
         # required-content gate (DB-GAP-058) 400 the call and abort a fresh start.
