@@ -1,0 +1,3 @@
+# Spec context: practical check
+
+At Auger 0f48c8c5a8c538c86489aa0bd44c275ef637e306, install the `xsd` or `dev` extra to validate XML. From the repository root, run `auger spec validate specs`, then `auger spec context specs --code auger.py`. The latter returns JSON: inspect `status`, `scan.spec_refs`, `selected`, and `counts` instead of assuming exit 0 means a match. A missing symbol returns exit 0 with `status: unscoped`, `reason: unknown-symbol`, and an empty `selected` list; that is a documented answer, not proof of scoped context. The spec context only reflects available trace annotations, not proof they are complete. See docs/dogfood/2026-12-05-spec-context-integration.md for the real-use receipt.
