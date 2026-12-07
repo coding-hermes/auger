@@ -1,0 +1,174 @@
+commit d53b4a0444c6922f17fa5f7bb59cd060dac4790a
+Author:     totalwindupflightsystems <totalwindupflightsystems@gmail.com>
+AuthorDate: Mon Dec 7 11:39:49 2026 -0500
+Commit:     totalwindupflightsystems <totalwindupflightsystems@gmail.com>
+CommitDate: Mon Dec 7 11:39:49 2026 -0500
+
+    fix(auger): AUG-223 — explicit --id TOCTOU refuses instead of re-minting (judge-named uncovered path)
+    
+    AUG-223's first judge run (tier2 COMPLETE 9b9d8eaf, async, unpersisted) passed
+    every authored criterion with mutation red-checks but named one uncovered
+    failure path: an explicit --id that loses a concurrent-writer race (pre-check
+    passes, another start inserts the same id first, the insert hits the
+    duplicate-key 409) went through _insert_project_row and was silently re-minted
+    as <id>-1 — rewriting the user's explicit id.
+    
+    Fix: _insert_project_row gains allow_suffix (default true; the minted-id path
+    keeps its -N retry); cmd_start passes allow_suffix=not bool(a.id), so an
+    explicit id that duplicates ANYWHERE — including the race window — raises the
+    typed refusal naming the id and the remedy, and no raw substrate body. No
+    suffix is ever written under an explicit id.
+    
+    Tests: test_start_explicit_id_race_never_remints pins the CLI-level race
+    (refusal typed, 'P-RACE-1' absent, raw substrate strings absent, exactly one
+    insert call). test_start_survives_two_mints_in_one_second is rewritten to the
+    AC's actual semantic (two MINTED starts, no --id, same fixed second, stateful
+    substrate fake): [base, base-1] — the old version used explicit --id starts and
+    asserted the re-mint, i.e. it pinned the defect the judge uncovered.
+    
+    Focused: tests/test_start_project_ids.py 6 passed in 0.04s;
+    ruff check/format clean on both touched files.
+    
+    Co-authored-by: Alexis Okuwa <wojonstech@gmail.com>
+---
+ auger.py                        | 14 ++++++--
+ tests/test_start_project_ids.py | 74 ++++++++++++++++++++++++++++++++++-------
+ 2 files changed, 74 insertions(+), 14 deletions(-)
+
+diff --git a/auger.py b/auger.py
+index 173c65f..88c1bb9 100755
+--- a/auger.py
++++ b/auger.py
+@@ -4837,7 +4837,10 @@ def _project(ns, pid=None):
+ #: table project: id=... already exists, code: DUPLICATE_KEY``); the second seed simply vanished.
+ #: This insert is the ONE retry point for that mint: on a duplicate-key 409 only, re-mint under a
+ #: `-N` suffix. Any other failure (lock contention, validation, transport) stays loud.
+-def _insert_project_row(ns: str, row: dict) -> dict:
++#: An EXPLICIT --id is different: a duplicate there is a refusal, never a re-mint — even when the
++#: duplicate only appears between the pre-check and the insert (the concurrent-writer race the
++#: AUG-223 judge named): silently rewriting a user's explicit id to `<id>-1` loses their project.
++def _insert_project_row(ns: str, row: dict, allow_suffix: bool = True) -> dict:
+     base_pid = row["id"]
+     suffix = 0
+     while True:
+@@ -4853,6 +4856,13 @@ def _insert_project_row(ns: str, row: dict) -> dict:
+                 and "Duplicate primary key" not in message
+             ):
+                 raise
++            if not allow_suffix:
++                raise SystemExit(
++                    f"refused: project id {base_pid!r} already exists — another start "
++                    "wrote the same explicit id between the pre-check and the insert; "
++                    f"nothing was re-minted or written under {base_pid} — "
++                    "choose a different --id"
++                )
+             suffix += 1
+             if suffix > 16:
+                 raise SystemExit(
+@@ -4898,7 +4908,7 @@ def cmd_start(a):
+         "status": "open",
+         "created_at": datetime.now(timezone.utc).isoformat(),
+     }
+-    result = _insert_project_row(ns, row)
++    result = _insert_project_row(ns, row, allow_suffix=not bool(a.id))
+     # The insert result is the substrate's POST echo; use its id when present so a
+     # -N collision suffix is the one the row and seed key actually carry.
+     minted = None
+diff --git a/tests/test_start_project_ids.py b/tests/test_start_project_ids.py
+index 100badd..1a536fd 100644
+--- a/tests/test_start_project_ids.py
++++ b/tests/test_start_project_ids.py
+@@ -97,21 +97,37 @@ def test_start_refuses_an_existing_explicit_id(monkeypatch):
+ 
+ 
+ def test_start_survives_two_mints_in_one_second(monkeypatch):
+-    """Two starts inside the same wall-clock second both register a distinct project."""
+-    ids_seen: list[str] = []
+-    attempt = {"n": 0}
++    """Two minted starts inside one wall-clock second each register a distinct project.
++
++    AC arm (AUG-223): sequential `start` calls WITHOUT --id inside one second — the
++    first insert lands, the second hits the duplicate-key 409 and the mint retries
++    under a -N suffix. The explicit-id TOCTOU refusal is pinned separately below
++    (an explicit id is NEVER re-minted; the judge named that path uncovered).
++    """
++
++    class _FixedUTC:
++        @classmethod
++        def now(cls, tz=None):
++            from datetime import datetime as real_dt, timezone
++
++            return real_dt(2026, 12, 7, 17, 0, 0, tzinfo=timezone.utc)
++
++    registered: set = set()
++    ids_seen: list = []
+ 
+     def fake_insert(ns, table, rows):
+         row = rows[0] if isinstance(rows, list) else rows
+-        attempt["n"] += 1
+-        if attempt["n"] % 2:
++        pid = str(row["id"])
++        if pid in registered:
+             raise SystemExit(
+-                "insert project failed (409): {'error': 'Duplicate primary key for table "
+-                "project: id=P-1720000000 already exists', 'code': 'DUPLICATE_KEY'}"
++                "insert project failed (409): Duplicate primary key for table "
++                f"project: id={pid} already exists, code: DUPLICATE_KEY"
+             )
+-        ids_seen.append(str(row["id"]))
++        registered.add(pid)
++        ids_seen.append(pid)
+         return {"table": table, "row": [[row]]}
+ 
++    monkeypatch.setattr(auger, "datetime", _FixedUTC)
+     monkeypatch.setattr(auger, "select", lambda *args, **kwargs: [])
+     monkeypatch.setattr(auger, "select_or_empty", lambda *args, **kwargs: [])
+     monkeypatch.setattr(auger, "remember", lambda *args, **kwargs: {})
+@@ -119,9 +135,43 @@ def test_start_survives_two_mints_in_one_second(monkeypatch):
+     monkeypatch.setattr(auger, "embed_claim", lambda tier: "")
+     monkeypatch.setattr(auger, "insert", fake_insert)
+ 
++    outs = []
+     for n in range(2):
+-        attempt["n"] = 2 * n  # every start starts from a fresh collision
+-        rc, out = run_cli(["-n", "auger-unit-223", "start", "--id", f"P-1720000000{n}"])
++        rc, out = run_cli(["-n", "auger-unit-223", "start", "--name", f"proj-{n}"])
+         assert rc == 0, out
+-        assert f"project P-1720000000{n}-1" in out, out
+-    assert ids_seen == ["P-17200000000-1", "P-17200000001-1"], ids_seen
++        outs.append(out)
++
++    base = "P-20261207170000"
++    assert ids_seen == [base, f"{base}-1"], ids_seen
++    assert f"project {base}-1" in outs[1], outs[1]
++
++
++def test_start_explicit_id_race_never_remints(monkeypatch):
++    """AUG-223 judge-named TOCTOU: the pre-check passes, a concurrent start inserts
++    the same explicit id first, and the insert then hits the duplicate-key 409.
++    An explicit id must refuse typed — never be silently re-minted as `<id>-1`."""
++    insert_calls: list = []
++
++    def fake_insert(ns_, table, rows):
++        row = rows[0] if isinstance(rows, list) else rows
++        insert_calls.append(str(row["id"]))
++        raise SystemExit(
++            "insert project failed (409): Duplicate primary key for table "
++            "project: id=P-RACE already exists, code: DUPLICATE_KEY"
++        )
++
++    monkeypatch.setattr(auger, "select", lambda *args, **kwargs: [])
++    monkeypatch.setattr(auger, "select_or_empty", lambda *args, **kwargs: [])
++    monkeypatch.setattr(auger, "insert", fake_insert)
++
++    rc, message, out = run_cli_exit(
++        ["-n", "auger-unit-223", "start", "--id", "P-RACE", "--name", "racer"]
++    )
++
++    assert rc != 0, message + out
++    text = message + out
++    assert "refused: project id 'P-RACE' already exists" in text, text
++    assert "P-RACE-1" not in text, text
++    assert "Duplicate primary key" not in text, text
++    assert "DUPLICATE_KEY" not in text, text
++    assert insert_calls == ["P-RACE"], insert_calls

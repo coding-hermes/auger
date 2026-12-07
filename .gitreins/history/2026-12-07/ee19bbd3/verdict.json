@@ -1,0 +1,584 @@
+{
+  "task_id": "AUG-223",
+  "task_title": "AUG-223: project-id mint collision + explicit-id refusal; close on the landed implementation",
+  "task_criteria": [
+    "PROOF: a fresh run tests/test_start_project_ids.py all pass; the first test proves a duplicate-key 409 mint is retried with a -N suffix and the second proves a non-duplicate failure stays loud; the third pins the typed explicit-id refusal and the fourth pins two starts inside one wall-clock second. FAILIF: any test fails, or an explicit duplicate id emits a raw substrate body.",
+    "PROOF: tests/gate.sh names tests/test_start_project_ids.py in its pytest arm and ruff format/check are green on the touched files. FAILIF: the arm drops the file, or a formatting/lint failure is present."
+  ],
+  "passed": false,
+  "worktree": "/home/kara/auger",
+  "branch": "main",
+  "commit": "c06e2c5d605cf4b725178579e6eb2ff8f887fb50",
+  "pass_class": "judged",
+  "tier2_skipped": false,
+  "working_tree_content_fingerprint": "f3eaed83fe4fb21cdda82f060f7b7deb56d6fc2ec8aaa3b1630887917c547713",
+  "working_tree_dirty_path_count": 1,
+  "items": [
+    {
+      "criterion": "PROOF: a fresh run tests/test_start_project_ids.py all pass; the first test proves a duplicate-key 409 mint is retried with a -N suffix and the second proves a non-duplicate failure stays loud; the third pins the typed explicit-id refusal and the fourth pins two starts inside one wall-clock second. FAILIF: any test fails, or an explicit duplicate id emits a raw substrate body.",
+      "detail": "Fresh run `DUCKBRAIN_URL=http://127.0.0.1:3000 .venv/bin/python -m pytest -q tests/test_start_project_ids.py` \u2192 exit 0, \"5 passed in 0.03s\" (re-run after red-check restore). Test order in file: test_gate_arm_names_start_project_ids, then (1) test_project_row_mint_suffixes_once_on_duplicate_key asserts calls == [\"P-20261202165020\", \"P-20261202165020-1\"] and result[\"row\"][0][\"id\"] == \"P-20261202165020-1\" (the -N suffix retry on 409); (2) test_project_row_mint_refuses_non_duplicate_failures uses pytest.raises(SystemExit, match=\"namespace write lock held by pid 7\") (non-duplicate stays loud); (3) test_start_refuses_an_existing_explicit_id asserts rc!=0, \"refused: project id 'P-FIXED' already exists\", 'old-project' named, and \"Duplicate primary key\"/\"DUPLICATE_KEY\" NOT in message+out with insert_calls == [] \u2014 the typed refusal fires before any insert so no raw substrate body can appear; (4) test_start_survives_two_mints_in_one_second asserts two starts in the same second both succeed, ids_seen == [\"P-17200000000-1\", \"P-17200000001-1\"]. RED-CHECKS: mutating auger.py:4852 so the retry gate always re-raises \u2192 \"2 failed, 3 passed\" (both mint tests fail); deleting the explicit-id refusal at auger.py:4879-4883 \u2192 test_start_refuses_an_existing_explicit_id FAILED. Tests genuinely pin the behavior; tree restored (git status: only .gitreins/tasks.yaml).",
+      "rubric_band": "pass",
+      "status": "NOT_VERIFIABLE"
+    },
+    {
+      "criterion": "PROOF: tests/gate.sh names tests/test_start_project_ids.py in its pytest arm and ruff format/check are green on the touched files. FAILIF: the arm drops the file, or a formatting/lint failure is present.",
+      "detail": "`grep -n test_start_project_ids tests/gate.sh` \u2192 line 273: the pytest arm argv is `... -m pytest tests/test_auger.py tests/test_start_project_ids.py tests/test_row_evidence_binding.py ...` (file present in the arm). ruff 0.15.22 (the gate's pinned version, /home/kara/.local/bin/ruff): `ruff format --check auger.py tests/test_start_project_ids.py tests/test_auger.py tests/test_row_evidence_binding.py scripts/bind_row_evidence.py` \u2192 \"5 files already formatted\" rc=0; `ruff check <same 5 files>` \u2192 \"All checks passed!\" rc=0. Prior-stage tier-1 gate run also ended exit 0 with \"All checks passed!\" and \"GATE PASS\".",
+      "rubric_band": "pass",
+      "status": "PASS"
+    },
+    {
+      "criterion": "Reachability: the AUG-223 fix is on the live `auger start` entrypoint path, not dead code",
+      "detail": "auger.py:14969 `sub.add_parser(\"start\", ...)` and auger.py:14974 `s.set_defaults(fn=cmd_start)`; cmd_start (auger.py:4864) calls _insert_project_row at auger.py:4901 and the explicit-id refusal sits at auger.py:4879-4883. tests/test_start_project_ids.py:66-87 exercises it through run_cli_exit([\"-n\", ..., \"start\", \"--id\", \"P-FIXED\", ...]).",
+      "rubric_band": "pass",
+      "status": "NOT_VERIFIABLE",
+      "derived": true
+    },
+    {
+      "criterion": "Seam: the suffixed mint is what the row, seed key and output actually carry (writer/consumer agree)",
+      "detail": "auger.py:4901-4921: cmd_start takes _insert_project_row's result, unwraps the substrate POST echo (minted, incl. nested row list, auger.py:4903-4916), adopts it as pid, seeds under it via remember(ns, f\"/auger/{pid}/seed\") (auger.py:4918) and prints \"project {pid}\" (auger.py:4921). test_start_survives_two_mints_in_one_second asserts the printed suffix matches the inserted row id: ids_seen == [\"P-17200000000-1\", \"P-17200000001-1\"].",
+      "rubric_band": "pass",
+      "status": "NOT_VERIFIABLE",
+      "derived": true
+    },
+    {
+      "criterion": "Failure path: the mint retry is bounded and only swallows duplicate-key 409s; other failures propagate",
+      "detail": "auger.py:4848-4861: non-duplicate messages re-raise immediately (4852-4854, pinned by test_project_row_mint_refuses_non_duplicate_failures); suffix increments per collision and `if suffix > 16` raises a typed \"project id mint exhausted retries ... pass --id explicitly\" exit (4855-4861), so the loop terminates.",
+      "rubric_band": "pass",
+      "status": "NOT_VERIFIABLE",
+      "derived": true
+    },
+    {
+      "criterion": "No collateral damage: the landed product commit leaves the tree consistent and other AUG-223-adjacent surfaces untouched",
+      "detail": "Commit c06e2c5 stat: 8 files, all belonging to the four intended rows; AUG-223's product is confined to auger.py (+56), tests/gate.sh (arm line 273), tests/test_start_project_ids.py (+127). Working tree clean except .gitreins/tasks.yaml (workflow bookkeeping). Ruff green on all 5 touched python files (rc=0 both arms); focused suite 5 passed after restore.",
+      "rubric_band": "pass",
+      "status": "PASS",
+      "derived": true
+    }
+  ],
+  "not_reviewed": {
+    "reason": "Both graded criteria were verified with direct tool evidence in this conversation (fresh pytest run, gate-arm grep, pinned-ruff format/check, mutation red-checks); the full gate battery itself was not re-run here \u2014 that surface rests on the prior-stage tier-1 run's exit 0 with 'All checks passed!' and 'GATE PASS'.",
+    "areas": [
+      "tests/gate.sh full battery (py_compile + full 47-file pytest + live smoke) not re-run in this conversation \u2014 criterion-named commands were run directly instead"
+    ]
+  },
+  "standards_findings": [],
+  "standards_lens": {
+    "ran": true,
+    "files": [
+      "CONTRIBUTING.md"
+    ]
+  },
+  "merge_recommendation": "needs_review",
+  "stages": {
+    "tier1": {
+      "id": "tier1",
+      "passed": true,
+      "any_failed": false,
+      "summary": "  \u2713 lint: scanners: nice=nice -n 10\n  \u2713 secrets: secrets: scanners=gitleaks+builtin cross-check\n  \u2713 tests: scanners: nice=nice -n 10",
+      "steps": [
+        {
+          "id": "lint",
+          "type": "script",
+          "passed": true,
+          "output": "scanners: nice=nice -n 10\n",
+          "error": "",
+          "data": {
+            "exit_code": 0
+          }
+        },
+        {
+          "id": "secrets",
+          "type": "script",
+          "passed": true,
+          "output": "secrets: scanners=gitleaks+builtin cross-check\nsecrets: gitleaks bound=timeout 600s (0=off)\nscanners: nice=nice -n 10\nsecrets: gitleaks scope=repo-root /home/kara/auger\nsecrets: gitleaks parallelism=GOMAXPROCS=4\n11:17AM INF scanned ~10146424 bytes (10.15 MB) in 2.99s\n11:17AM INF no leaks found\nsecrets: gitleaks: clean\nsecrets: builtin cross-check: Scanned 1382 files \u2014 clean (excluded harness state: .gitreins/**)\nsecrets: builtin cross-check status: clean\n",
+          "error": "",
+          "data": {
+            "exit_code": 0,
+            "secrets_scanners": [
+              "gitleaks",
+              "builtin"
+            ]
+          }
+        },
+        {
+          "id": "tests",
+          "type": "script",
+          "passed": true,
+          "output": "scanners: nice=nice -n 10\ngate pytest interpreter: /home/kara/auger/.venv/bin/python\n== gate mode: FULL gate ==\n== syntax ==\n== lint ==\nAll checks passed!\n== pytest ==\n........................................................................ [  7%]\n........................................................................ [ 14%]\n........................................................................ [ 21%]\n........................................................................ [ 28%]\n..........................................................s............. [ 35%]\n........................................................................ [ 42%]\n..s..................................................................... [ 49%]\n........................................................................ [ 56%]\n........................................................................ [ 64%]\n........................................................................ [ 71%]\n........................................................................ [ 78%]\n........................................................................ [ 85%]\n.......................................................................s [ 92%]\ns....................................................................... [ 99%]\n...                                                                      [100%]\n=========================== short test summary info ============================\nSKIPPED [1] tests/test_auger.py:9594: the 44-domain grid is not on this host: domain grid /mnt/ssd/tmp/pytest-of-kara/pytest-14017/test_answer_confirmation_names0 is not the canonical 44 domains (4.01-4.44): 0 file(s); missing ['4.01', '4.02', '4.03', '4.04', '4.05', '4.06', '4.07', '4.08', '4.09', '4.10', '4.11', '4.12', '4.13', '4.14', '4.15', '4.16', '4.17', '4.18', '4.19', '4.20', '4.21', '4.22', '4.23', '4.24', '4.25', '4.26', '4.27', '4.28', '4.29', '4.30', '4.31', '4.32', '4.33', '4.34', '4.35', '4.36', '4.37', '4.38', '4.39', '4.40', '4.41', '4.42', '4.43', '4.44']; unexpected none; duplicated none\nSKIPPED [1] tests/test_upgrade_path.py:228: end-to-end leg builds 3 venvs (~30s); set AUGER_UPGRADE_VERIFY_LIVE=1 to run scripts/upgrade-verify.sh for real\n\n\u2026 [3442 chars omitted \u2014 59 line(s)] \u2026\n== prd proofs (AUG-137) ==\nprd proofs: 8 total \u00b7 3 required \u00b7 5 deferred \u2192 PASS\n   P1  deferred not-run   not-run (deferred to AUG-119): auger.py carries no board surface (grep -c boardctl auger.py -> 0): resolving a\n   P2  required pass      corpus=16786B bundle=14712B latency=17.1ms  2 generated view(s) verified byte-identical to the generator's output for specs/; one block edit propagated to\n   P3  deferred not-run   not-run (deferred to AUG-153): the checker half is reachable (`auger spec check --diff-file` reports `trace-mi\n   P4  deferred not-run   not-run (deferred to AUG-119): writing and reading back a canonical boardctl row is boardctl's surface, not au\n   P5  required pass      corpus=1084B bundle=435B latency=754.6ms  one query returned migration=tests/fixtures/xml/verification/migrations/001_add_marker.sql, fixture=tests/fixt\n   P6  deferred not-run   not-run (deferred to AUG-124): what counts as judge evidence \u2014 excluding the worker summary, refusing a PASS w\n   P7  required pass      corpus=16786B bundle=2944B latency=149.6ms  4/23 blocks selected by `applies-to auger.spec.select`; bundle is 17.5% of the corpus (2944 of 16786 bytes), f\n   P8  deferred not-run   not-run (deferred to AUG-153): the flag and the process-liveness assertion live in the GitReins hook, which no\nprd-proofs: /home/kara/auger/docs/prd/evidence/AUG-137-prd-proofs.json agrees with this run\n== docs check ==\nLIVE ARMS: ran 2; skipped 0\nGATE PASS\n....                                                                     [100%]\n4 passed in 3.23s\n",
+          "error": "",
+          "data": {
+            "exit_code": 0,
+            "pytest_outcome": {
+              "kind": "passed",
+              "detail": "pytest passed",
+              "first_failing_test": null,
+              "failures": 0,
+              "interrupted": false
+            }
+          }
+        }
+      ],
+      "coverage": "secrets+lint+tests"
+    },
+    "tier2": {
+      "id": "tier2",
+      "passed": false,
+      "any_failed": true,
+      "summary": "COMPLETE\n  \u2014 PROOF: a fresh run tests/test_start_project_ids.py all pass; the first test proves a duplicate-key 409 mint is retried with a -N suffix and the second proves a non-duplicate failure stays loud; the third pins the typed explicit-id refusal and the fourth pins two starts inside one wall-clock second. FAILIF: any test fails, or an explicit duplicate id emits a raw substrate body. [band: pass]: Fresh run `DUCKBRAIN_URL=http://127.0.0.1:3000 .venv/bin/python -m pytest -q tests/test_start_project_ids.py` \u2192 exit 0, \"5 passed in 0.03s\" (re-run after red-check restore). Test order in file: test_gate_arm_names_start_project_ids, then (1) test_project_row_mint_suffixes_once_on_duplicate_key asserts calls == [\"P-20261202165020\", \"P-20261202165020-1\"] and result[\"row\"][0][\"id\"] == \"P-20261202165020-1\" (the -N suffix retry on 409); (2) test_project_row_mint_refuses_non_duplicate_failures uses pytest.raises(SystemExit, match=\"namespace write lock held by pid 7\") (non-duplicate stays loud); (3) test_start_refuses_an_existing_explicit_id asserts rc!=0, \"refused: project id 'P-FIXED' already exists\", 'old-project' named, and \"Duplicate primary key\"/\"DUPLICATE_KEY\" NOT in message+out with insert_calls == [] \u2014 the typed refusal fires before any insert so no raw substrate body can appear; (4) test_start_survives_two_mints_in_one_second asserts two starts in the same second both succeed, ids_seen == [\"P-17200000000-1\", \"P-17200000001-1\"]. RED-CHECKS: mutating auger.py:4852 so the retry gate always re-raises \u2192 \"2 failed, 3 passed\" (both mint tests fail); deleting the explicit-id refusal at auger.py:4879-4883 \u2192 test_start_refuses_an_existing_explicit_id FAILED. Tests genuinely pin the behavior; tree restored (git status: only .gitreins/tasks.yaml).\n  \u2713 PROOF: tests/gate.sh names tests/test_start_project_ids.py in its pytest arm and ruff format/check are green on the touched files. FAILIF: the arm drops the file, or a formatting/lint failure is present. [band: pass]: `grep -n test_start_project_ids tests/gate.sh` \u2192 line 273: the pytest arm argv is `... -m pytest tests/test_auger.py tests/test_start_project_ids.py tests/test_row_evidence_binding.py ...` (file present in the arm). ruff 0.15.22 (the gate's pinned version, /home/kara/.local/bin/ruff): `ruff format --check auger.py tests/test_start_project_ids.py tests/test_auger.py tests/test_row_evidence_binding.py scripts/bind_row_evidence.py` \u2192 \"5 files already formatted\" rc=0; `ruff check <same 5 files>` \u2192 \"All checks passed!\" rc=0. Prior-stage tier-1 gate run also ended exit 0 with \"All checks passed!\" and \"GATE PASS\".\n  \u2014 Reachability: the AUG-223 fix is on the live `auger start` entrypoint path, not dead code [band: pass]: auger.py:14969 `sub.add_parser(\"start\", ...)` and auger.py:14974 `s.set_defaults(fn=cmd_start)`; cmd_start (auger.py:4864) calls _insert_project_row at auger.py:4901 and the explicit-id refusal sits at auger.py:4879-4883. tests/test_start_project_ids.py:66-87 exercises it through run_cli_exit([\"-n\", ..., \"start\", \"--id\", \"P-FIXED\", ...]).\n  \u2014 Seam: the suffixed mint is what the row, seed key and output actually carry (writer/consumer agree) [band: pass]: auger.py:4901-4921: cmd_start takes _insert_project_row's result, unwraps the substrate POST echo (minted, incl. nested row list, auger.py:4903-4916), adopts it as pid, seeds under it via remember(ns, f\"/auger/{pid}/seed\") (auger.py:4918) and prints \"project {pid}\" (auger.py:4921). test_start_survives_two_mints_in_one_second asserts the printed suffix matches the inserted row id: ids_seen == [\"P-17200000000-1\", \"P-17200000001-1\"].\n  \u2014 Failure path: the mint retry is bounded and only swallows duplicate-key 409s; other failures propagate [band: pass]: auger.py:4848-4861: non-duplicate messages re-raise immediately (4852-4854, pinned by test_project_row_mint_refuses_non_duplicate_failures); suffix increments per collision and `if suffix > 16` raises a typed \"project id mint exhausted retries ... pass --id explicitly\" exit (4855-4861), so the loop terminates.\n  \u2713 No collateral damage: the landed product commit leaves the tree consistent and other AUG-223-adjacent surfaces untouched [band: pass]: Commit c06e2c5 stat: 8 files, all belonging to the four intended rows; AUG-223's product is confined to auger.py (+56), tests/gate.sh (arm line 273), tests/test_start_project_ids.py (+127). Working tree clean except .gitreins/tasks.yaml (workflow bookkeeping). Ruff green on all 5 touched python files (rc=0 both arms); focused suite 5 passed after restore.\n  \u2717 Coverage FAILED \u2014 not verifiable \u2014 needs human review: PROOF: a fresh run tests/test_start_project_ids.py all pass; the first test proves a duplicate-key 409 mint is retried with a -N suffix and the second proves a non-duplicate failure stays loud; the third pins the typed explicit-id refusal and the fourth pins two starts inside one wall-clock second. FAILIF: any test fails, or an explicit duplicate id emits a raw substrate body.\nBoth criteria pass with direct evidence: the focused suite is 5/5 green with mutation red-checks proving it pins the -N mint retry, the loud non-duplicate failure, the typed explicit-id refusal (no raw substrate body, insert_calls==[]) and the same-second double mint; the gate arm names the file and pinned ruff 0.15.22 is format/check green on all touched files. [uncovered failure paths: failure mode 0 (TOCTOU race on explicit --id: the pre-check (select_or_empty) can pass, then a concurrent start inserts the same id first; the duplicate 409 then goes through _insert_project_row, which silently re-mints as <id>-1 instead of the typed refusal): detected_by is empty \u2014 uncovered failure path]",
+      "steps": [
+        {
+          "id": "tier2",
+          "type": "ai_eval",
+          "passed": false,
+          "output": "COMPLETE\n  \u2014 PROOF: a fresh run tests/test_start_project_ids.py all pass; the first test proves a duplicate-key 409 mint is retried with a -N suffix and the second proves a non-duplicate failure stays loud; the third pins the typed explicit-id refusal and the fourth pins two starts inside one wall-clock second. FAILIF: any test fails, or an explicit duplicate id emits a raw substrate body. [band: pass]: Fresh run `DUCKBRAIN_URL=http://127.0.0.1:3000 .venv/bin/python -m pytest -q tests/test_start_project_ids.py` \u2192 exit 0, \"5 passed in 0.03s\" (re-run after red-check restore). Test order in file: test_gate_arm_names_start_project_ids, then (1) test_project_row_mint_suffixes_once_on_duplicate_key asserts calls == [\"P-20261202165020\", \"P-20261202165020-1\"] and result[\"row\"][0][\"id\"] == \"P-20261202165020-1\" (the -N suffix retry on 409); (2) test_project_row_mint_refuses_non_duplicate_failures uses pytest.raises(SystemExit, match=\"namespace write lock held by pid 7\") (non-duplicate stays loud); (3) test_start_refuses_an_existing_explicit_id asserts rc!=0, \"refused: project id 'P-FIXED' already exists\", 'old-project' named, and \"Duplicate primary key\"/\"DUPLICATE_KEY\" NOT in message+out with insert_calls == [] \u2014 the typed refusal fires before any insert so no raw substrate body can appear; (4) test_start_survives_two_mints_in_one_second asserts two starts in the same second both succeed, ids_seen == [\"P-17200000000-1\", \"P-17200000001-1\"]. RED-CHECKS: mutating auger.py:4852 so the retry gate always re-raises \u2192 \"2 failed, 3 passed\" (both mint tests fail); deleting the explicit-id refusal at auger.py:4879-4883 \u2192 test_start_refuses_an_existing_explicit_id FAILED. Tests genuinely pin the behavior; tree restored (git status: only .gitreins/tasks.yaml).\n\n\u2026 [2769 chars omitted \u2014 5 line(s)] \u2026\n  \u2717 Coverage FAILED \u2014 not verifiable \u2014 needs human review: PROOF: a fresh run tests/test_start_project_ids.py all pass; the first test proves a duplicate-key 409 mint is retried with a -N suffix and the second proves a non-duplicate failure stays loud; the third pins the typed explicit-id refusal and the fourth pins two starts inside one wall-clock second. FAILIF: any test fails, or an explicit duplicate id emits a raw substrate body.\nBoth criteria pass with direct evidence: the focused suite is 5/5 green with mutation red-checks proving it pins the -N mint retry, the loud non-duplicate failure, the typed explicit-id refusal (no raw substrate body, insert_calls==[]) and the same-second double mint; the gate arm names the file and pinned ruff 0.15.22 is format/check green on all touched files. [uncovered failure paths: failure mode 0 (TOCTOU race on explicit --id: the pre-check (select_or_empty) can pass, then a concurrent start inserts the same id first; the duplicate 409 then goes through _insert_project_row, which silently re-mints as <id>-1 instead of the typed refusal): detected_by is empty \u2014 uncovered failure path]",
+          "error": "",
+          "data": {
+            "verdict": "COMPLETE",
+            "items": [
+              {
+                "criterion": "PROOF: a fresh run tests/test_start_project_ids.py all pass; the first test proves a duplicate-key 409 mint is retried with a -N suffix and the second proves a non-duplicate failure stays loud; the third pins the typed explicit-id refusal and the fourth pins two starts inside one wall-clock second. FAILIF: any test fails, or an explicit duplicate id emits a raw substrate body.",
+                "detail": "Fresh run `DUCKBRAIN_URL=http://127.0.0.1:3000 .venv/bin/python -m pytest -q tests/test_start_project_ids.py` \u2192 exit 0, \"5 passed in 0.03s\" (re-run after red-check restore). Test order in file: test_gate_arm_names_start_project_ids, then (1) test_project_row_mint_suffixes_once_on_duplicate_key asserts calls == [\"P-20261202165020\", \"P-20261202165020-1\"] and result[\"row\"][0][\"id\"] == \"P-20261202165020-1\" (the -N suffix retry on 409); (2) test_project_row_mint_refuses_non_duplicate_failures uses pytest.raises(SystemExit, match=\"namespace write lock held by pid 7\") (non-duplicate stays loud); (3) test_start_refuses_an_existing_explicit_id asserts rc!=0, \"refused: project id 'P-FIXED' already exists\", 'old-project' named, and \"Duplicate primary key\"/\"DUPLICATE_KEY\" NOT in message+out with insert_calls == [] \u2014 the typed refusal fires before any insert so no raw substrate body can appear; (4) test_start_survives_two_mints_in_one_second asserts two starts in the same second both succeed, ids_seen == [\"P-17200000000-1\", \"P-17200000001-1\"]. RED-CHECKS: mutating auger.py:4852 so the retry gate always re-raises \u2192 \"2 failed, 3 passed\" (both mint tests fail); deleting the explicit-id refusal at auger.py:4879-4883 \u2192 test_start_refuses_an_existing_explicit_id FAILED. Tests genuinely pin the behavior; tree restored (git status: only .gitreins/tasks.yaml).",
+                "rubric_band": "pass",
+                "status": "NOT_VERIFIABLE"
+              },
+              {
+                "criterion": "PROOF: tests/gate.sh names tests/test_start_project_ids.py in its pytest arm and ruff format/check are green on the touched files. FAILIF: the arm drops the file, or a formatting/lint failure is present.",
+                "detail": "`grep -n test_start_project_ids tests/gate.sh` \u2192 line 273: the pytest arm argv is `... -m pytest tests/test_auger.py tests/test_start_project_ids.py tests/test_row_evidence_binding.py ...` (file present in the arm). ruff 0.15.22 (the gate's pinned version, /home/kara/.local/bin/ruff): `ruff format --check auger.py tests/test_start_project_ids.py tests/test_auger.py tests/test_row_evidence_binding.py scripts/bind_row_evidence.py` \u2192 \"5 files already formatted\" rc=0; `ruff check <same 5 files>` \u2192 \"All checks passed!\" rc=0. Prior-stage tier-1 gate run also ended exit 0 with \"All checks passed!\" and \"GATE PASS\".",
+                "rubric_band": "pass",
+                "status": "PASS"
+              },
+              {
+                "criterion": "Reachability: the AUG-223 fix is on the live `auger start` entrypoint path, not dead code",
+                "detail": "auger.py:14969 `sub.add_parser(\"start\", ...)` and auger.py:14974 `s.set_defaults(fn=cmd_start)`; cmd_start (auger.py:4864) calls _insert_project_row at auger.py:4901 and the explicit-id refusal sits at auger.py:4879-4883. tests/test_start_project_ids.py:66-87 exercises it through run_cli_exit([\"-n\", ..., \"start\", \"--id\", \"P-FIXED\", ...]).",
+                "rubric_band": "pass",
+                "status": "NOT_VERIFIABLE",
+                "derived": true
+              },
+              {
+                "criterion": "Seam: the suffixed mint is what the row, seed key and output actually carry (writer/consumer agree)",
+                "detail": "auger.py:4901-4921: cmd_start takes _insert_project_row's result, unwraps the substrate POST echo (minted, incl. nested row list, auger.py:4903-4916), adopts it as pid, seeds under it via remember(ns, f\"/auger/{pid}/seed\") (auger.py:4918) and prints \"project {pid}\" (auger.py:4921). test_start_survives_two_mints_in_one_second asserts the printed suffix matches the inserted row id: ids_seen == [\"P-17200000000-1\", \"P-17200000001-1\"].",
+                "rubric_band": "pass",
+                "status": "NOT_VERIFIABLE",
+                "derived": true
+              },
+              {
+                "criterion": "Failure path: the mint retry is bounded and only swallows duplicate-key 409s; other failures propagate",
+                "detail": "auger.py:4848-4861: non-duplicate messages re-raise immediately (4852-4854, pinned by test_project_row_mint_refuses_non_duplicate_failures); suffix increments per collision and `if suffix > 16` raises a typed \"project id mint exhausted retries ... pass --id explicitly\" exit (4855-4861), so the loop terminates.",
+                "rubric_band": "pass",
+                "status": "NOT_VERIFIABLE",
+                "derived": true
+              },
+              {
+                "criterion": "No collateral damage: the landed product commit leaves the tree consistent and other AUG-223-adjacent surfaces untouched",
+                "detail": "Commit c06e2c5 stat: 8 files, all belonging to the four intended rows; AUG-223's product is confined to auger.py (+56), tests/gate.sh (arm line 273), tests/test_start_project_ids.py (+127). Working tree clean except .gitreins/tasks.yaml (workflow bookkeeping). Ruff green on all 5 touched python files (rc=0 both arms); focused suite 5 passed after restore.",
+                "rubric_band": "pass",
+                "status": "PASS",
+                "derived": true
+              }
+            ],
+            "summary": "Both criteria pass with direct evidence: the focused suite is 5/5 green with mutation red-checks proving it pins the -N mint retry, the loud non-duplicate failure, the typed explicit-id refusal (no raw substrate body, insert_calls==[]) and the same-second double mint; the gate arm names the file and pinned ruff 0.15.22 is format/check green on all touched files. [uncovered failure paths: failure mode 0 (TOCTOU race on explicit --id: the pre-check (select_or_empty) can pass, then a concurrent start inserts the same id first; the duplicate 409 then goes through _insert_project_row, which silently re-mints as <id>-1 instead of the typed refusal): detected_by is empty \u2014 uncovered failure path]",
+            "provenance": {
+              "model": "glm-5.3-flash",
+              "base_url_source": "GITREINS_LLM_BASE_URL",
+              "api_key_source": "GITREINS_LLM_API_KEY"
+            },
+            "context_stats": {
+              "diff_source": "working-tree",
+              "diff_bytes": 991,
+              "total_context_bytes": 48960,
+              "prompt_bytes": 20438
+            },
+            "not_reviewed": {
+              "reason": "Both graded criteria were verified with direct tool evidence in this conversation (fresh pytest run, gate-arm grep, pinned-ruff format/check, mutation red-checks); the full gate battery itself was not re-run here \u2014 that surface rests on the prior-stage tier-1 run's exit 0 with 'All checks passed!' and 'GATE PASS'.",
+              "areas": [
+                "tests/gate.sh full battery (py_compile + full 47-file pytest + live smoke) not re-run in this conversation \u2014 criterion-named commands were run directly instead"
+              ]
+            },
+            "standards_findings": [],
+            "standards_lens": {
+              "ran": true,
+              "files": [
+                "CONTRIBUTING.md"
+              ]
+            }
+          }
+        }
+      ],
+      "model": "glm-5.3-flash",
+      "base_url_source": "GITREINS_LLM_BASE_URL",
+      "api_key_source": "GITREINS_LLM_API_KEY",
+      "context_stats": {
+        "diff_source": "working-tree",
+        "diff_bytes": 991,
+        "total_context_bytes": 48960,
+        "prompt_bytes": 20438
+      },
+      "tool_calls": [
+        {
+          "tool": "get_task_item",
+          "command": "get_task_item {\"id\": \"AUG-223\"}",
+          "exit_code": 0,
+          "output_sha": "7ed3910243b1a4c53613cef395e9d186612eadd0bbe3306d644be07fddbe572f"
+        },
+        {
+          "tool": "read_file",
+          "command": "read_file {\"path\": \".gitreins/config.yaml\"}",
+          "exit_code": 0,
+          "output_sha": "b01fb365742b582e0d1f1f6c733e651f666053694aed6731d9a208bb8a2676c6"
+        },
+        {
+          "tool": "read_file",
+          "command": "read_file {\"path\": \"tests/test_start_project_ids.py\"}",
+          "exit_code": 0,
+          "output_sha": "833fc0b9821936c3cf45bb715181b2569c4fc9fdadf091f8fa7bdc602168a4fd"
+        },
+        {
+          "tool": "run_command",
+          "command": "grep -n \"test_start_project_ids\" tests/gate.sh; ls -la tests/ | head -50",
+          "exit_code": 0,
+          "output_sha": "0530c13b27c7bbcc4d6ec33456a42e3c932380af9fb7af7047ae7552ecb19615"
+        },
+        {
+          "tool": "run_command",
+          "command": "DUCKBRAIN_URL=http://127.0.0.1:3000 .venv/bin/python -m pytest -q tests/test_start_project_ids.py 2>&1 | tail -20",
+          "exit_code": 0,
+          "output_sha": "17a67ef7b35bbc0c177a3dcae779d9a47974ad5953dd2559c5141670c413af0e"
+        },
+        {
+          "tool": "run_command",
+          "command": "grep -n \"_insert_project_row\\|DUPLICATE_KEY\\|already exists\" auger.py | head -40",
+          "exit_code": 0,
+          "output_sha": "625ab7f422d8bf1f3a92fbc40942197cdf1627105c259e5083c1b1d82ac2cec9"
+        },
+        {
+          "tool": "read_file",
+          "command": "read_file {\"limit\": 115, \"offset\": 4825, \"path\": \"auger.py\"}",
+          "exit_code": 0,
+          "output_sha": "0130cccec5301423c86c3dbd617b6001c9537466f9b705d6e17219e7f7dae21d"
+        },
+        {
+          "tool": "run_command",
+          "command": "DUCKBRAIN_URL=http://127.0.0.1:3000 .venv/bin/python -m ruff format --check tests/test_start_project_ids.py auger.py; echo \"format rc=$?\"; DUCKBRAIN_URL=http://127.0.0.1:3000 .venv/bin/python -m ruff check tests/test_start_project_ids.py auger.py; echo \"check rc=$?\"",
+          "exit_code": 0,
+          "output_sha": "9cf23eb4ae96f6e1482e12c1b080f327ab439f5bb8439cee2f2dcc13be35bd72"
+        },
+        {
+          "tool": "run_command",
+          "command": "DUCKBRAIN_URL=http://127.0.0.1:3000 .venv/bin/python -m pytest -q tests/test_start_project_ids.py -v 2>&1 | tail -12",
+          "exit_code": 0,
+          "output_sha": "6224ee7ede1c0607923c47874b2d472b71d6b29ad4f71f715eb7bdb8e239b09b"
+        },
+        {
+          "tool": "run_command",
+          "command": "which ruff; ruff --version 2>/dev/null; grep -n \"ruff\" tests/gate.sh | head -10",
+          "exit_code": 0,
+          "output_sha": "4d8b48477ba532b8c227844912638f03efeadc6d7861d82df986535c8ac302ac"
+        },
+        {
+          "tool": "run_command",
+          "command": "ruff format --check tests/test_start_project_ids.py auger.py; echo \"format rc=$?\"; ruff check tests/test_start_project_ids.py auger.py; echo \"check rc=$?\"",
+          "exit_code": 0,
+          "output_sha": "431bf1e4e4e7016d5f74243fa8b50d605a7cbde0d608c862b5241de3a55e0505"
+        },
+        {
+          "tool": "run_command",
+          "command": "git log --oneline -8; echo ---; git status --short | head; echo ---; git diff HEAD --stat | head",
+          "exit_code": 0,
+          "output_sha": "30de2b4fce6ce240c799c6828b7e394c86c52774fb79b792d647cada7b9edc70"
+        },
+        {
+          "tool": "run_command",
+          "command": "grep -rn \"AUG-223\" tests/gate.sh docs/ 2>/dev/null | head; grep -n \"AUG-223\" tests/test_start_project_ids.py | head -3",
+          "exit_code": 0,
+          "output_sha": "136791210fa292026eb1ad79a026bfedac2f11a1ee2f31533770c1bbea82653d"
+        },
+        {
+          "tool": "run_command",
+          "command": "git show c06e2c5 --stat | head -20",
+          "exit_code": 0,
+          "output_sha": "29825eee34552a73d0dc701e46075e2a4170704ffe2ad1efc9d70966d8ab167a"
+        },
+        {
+          "tool": "run_command",
+          "command": "git log --oneline -5 -- tests/test_start_project_ids.py",
+          "exit_code": 0,
+          "output_sha": "cfebedab3839a8a533290c86da84687339322fda791ad3e147092037447a3318"
+        },
+        {
+          "tool": "run_command",
+          "command": "git show c06e2c5 -- auger.py | grep -E \"^[-+].*(_insert_project_row|already exists|DUPLICATE_KEY|-N suffix|minted)\" | head -30; echo ---; git show c06e2c5 -- tests/gate.sh | head -30",
+          "exit_code": 0,
+          "output_sha": "9b57e46c6f9b5e1f7adcacae47d397b76084e3052e470c39226f62812d3b1d96"
+        },
+        {
+          "tool": "run_command",
+          "command": "git show c06e2c5 --stat | tail -15",
+          "exit_code": 0,
+          "output_sha": "abbb0b992987591bcbba2acae4bfcd2fdee67d60e437815a68f666c7bed40e36"
+        },
+        {
+          "tool": "run_command",
+          "command": "grep -n \"run_cli_exit\\|def run_cli\\|REPO_ROOT\" tests/conftest.py | head -12",
+          "exit_code": 0,
+          "output_sha": "6eed792e8567806b08cc2abfd1994ecc4c4f213ae7a884cc708ddc81f5d90ac4"
+        },
+        {
+          "tool": "run_command",
+          "command": "DUCKBRAIN_URL=http://127.0.0.1:3000 .venv/bin/python -m pytest -q tests/test_start_project_ids.py::test_gate_arm_names_start_project_ids tests/test_start_project_ids.py::test_project_row_mint_suffixes_once_on_duplicate_key tests/test_start_project_ids.py::test_project_row_mint_refuses_non_duplicate_failures tests/test_start_project_ids.py::test_start_refuses_an_existing_explicit_id tests/test_start_project_ids.py::test_start_survives_two_mints_in_one_second -v 2>&1 | grep -E \"PASSED|FAILED|ERROR|passed|failed\"",
+          "exit_code": 0,
+          "output_sha": "6a26a87bbf49ed2f72d115fd0506af4ce0a99f415730e2719b7ad24a13898d38"
+        },
+        {
+          "tool": "run_command",
+          "command": "cp auger.py /home/kara/auger/.auger_review_mutation_backup.py && sed -i '0,/\"DUPLICATE_KEY\" not in message/s//\"X-NOMUTCH\" not in message/' auger.py && grep -n \"X-NOMUTCH\" auger.py && DUCKBRAIN_URL=http://127.0.0.1:3000 .venv/bin/python -m pytest -q tests/test_start_project_ids.py 2>&1 | tail -4; git checkout -- auger.py; rm /home/kara/auger/.auger_review_mutation_backup.py; DUCKBRAIN_URL=http://127.0.0.1:3000 .venv/bin/python -m pytest -q tests/test_start_project_ids.py 2>&1 | tail -2; git status --short",
+          "exit_code": 0,
+          "output_sha": "b304639b64f0ea9984d394c1621c287776dd3950fcedd922b5c63614ab0f251c"
+        },
+        {
+          "tool": "run_command",
+          "command": "grep -n '\"start\"' auger.py | head -5; grep -n \"cmd_start\\b\" auger.py | head -5",
+          "exit_code": 0,
+          "output_sha": "f7596b8578ad72b81319ae52829069f799ced26b8d8e9b6b839f783b346e1cff"
+        },
+        {
+          "tool": "run_command",
+          "command": "cp auger.py /home/kara/auger/.auger_review_mutation_backup.py && .venv/bin/python - <<'EOF'\nimport re\nsrc = open('auger.py').read()\nold = '''            if (\n                \"DUPLICATE_KEY\" not in message\n                and \"Duplicate primary key\" not in message\n            ):\n                raise'''\nnew = '''            if True:\n                raise'''\nassert old in src, \"pattern not found\"\nopen('auger.py','w').write(src.replace(old, new))\nprint(\"mutated: retry gate now always re-raises\")\nEOF\nDUCKBRAIN_URL=http://127.0.0.1:3000 .venv/bin/python -m pytest -q tests/test_start_project_ids.py 2>&1 | tail -5; git checkout -- auger.py; rm /home/kara/auger/.auger_review_mutation_backup.py; echo \"restored\"; DUCKBRAIN_URL=http://127.0.0.1:3000 .venv/bin/python -m pytest -q tests/test_start_project_ids.py 2>&1 | tail -2",
+          "exit_code": 0,
+          "output_sha": "ff54a87c9199f0e3d1b977e1ed84a5aacf403c2b24a955697fe890148b449a14"
+        },
+        {
+          "tool": "run_command",
+          "command": "cp auger.py /home/kara/auger/.auger_review_mutation_backup.py && .venv/bin/python - <<'EOF'\nsrc = open('auger.py').read()\nold = '''        if existing_id:\n            raise SystemExit(\n                f\"refused: project id {a.id!r} already exists \"\n                f\"({existing_id[0].get('name', '')!r}); nothing was written \u2014 \"\n                \"choose a different --id or rerun the setup script without it\"\n            )'''\nnew = '''        pass'''\nassert old in src, \"pattern not found\"\nopen('auger.py','w').write(src.replace(old, new))\nprint(\"mutated: explicit-id refusal removed\")\nEOF\nDUCKBRAIN_URL=http://127.0.0.1:3000 .venv/bin/python -m pytest -q tests/test_start_project_ids.py 2>&1 | tail -4; git checkout -- auger.py; rm /home/kara/auger/.auger_review_mutation_backup.py; echo \"restored\"; git status --short",
+          "exit_code": 0,
+          "output_sha": "8545bc5b3de1f4a34d6c59bf3df885ed2889dac71ab3be1dc5dbb6303505c8e3"
+        },
+        {
+          "tool": "sandbox_write",
+          "command": "sandbox_write {\"content\": \"PASS: fresh run `DUCKBRAIN_URL=http://127.0.0.1:3000 .venv/bin/python -m pytest -q tests/test_start_project_ids.py` \\u2192 \\\"5 passed in 0.03s\\\" (repeated after restore). Test 2 (test_project_row_mint_suffixes_once_on_duplicate_key) asserts calls == [\\\"P-20261202165020\\\", \\\"P-20261202165020-1\\\"] and result row id suffixed (-N retry). Test 3 (test_project_row_mint_refuses_non_duplicate_failures) pytest.raises SystemExit match \\\"namespace write lock held by pid 7\\\" (non-duplicate stays loud). Test 4 (test_start_refuses_an_existing_explicit_id) asserts rc!=0, \\\"refused: project id 'P-FIXED' already exists\\\", names 'old-project', \\\"Duplicate primary key\\\" NOT in message+out, \\\"DUPLICATE_KEY\\\" NOT in message+out, insert_calls == [] (typed refusal BEFORE any insert \\u2014 no raw substrate body possible). Test 5 (test_start_survives_two_mints_in_one_second) pins two starts in one second \\u2192 ids_seen == [\\\"P-17200000000-1\\\", \\\"P-17200000001-1\\\"], rc==0. RED-CHECK: mutating the retry gate to always re-raise \\u2192 \\\"2 failed, 3 passed\\\" (both mint tests fail); removing the explicit-id refusal \\u2192 test_start_refuses_an_existing_explicit_id FAILED. Tree restored, git status clean except tasks.yaml.\", \"key\": \"verified_0\"}",
+          "exit_code": 0,
+          "output_sha": "8effbb2df48d42e8b3d642d2483074a249957a282c7abf6de612e5d59be760f1"
+        },
+        {
+          "tool": "sandbox_write",
+          "command": "sandbox_write {\"content\": \"PASS: `grep -n \\\"test_start_project_ids\\\" tests/gate.sh` \\u2192 line 273 names tests/test_start_project_ids.py in the pytest arm argv (inside the setsid timeout pytest invocation). ruff 0.15.22 (pinned, /home/kara/.local/bin/ruff): `ruff format --check tests/test_start_project_ids.py auger.py` \\u2192 \\\"2 files already formatted\\\" rc=0; `ruff check tests/test_start_project_ids.py auger.py` \\u2192 \\\"All checks passed!\\\" rc=0. Prior-stage tier-1 gate run also ended \\\"GATE PASS\\\", exit 0.\", \"key\": \"verified_1\"}",
+          "exit_code": 0,
+          "output_sha": "e54614b6a2e5cb289e8f36263fd0058c8c55f3e6e2901488b0fd0774ddc5a044"
+        },
+        {
+          "tool": "run_command",
+          "command": "ruff format --check auger.py tests/test_start_project_ids.py tests/test_auger.py tests/test_row_evidence_binding.py scripts/bind_row_evidence.py; echo \"format rc=$?\"; ruff check auger.py tests/test_start_project_ids.py tests/test_auger.py tests/test_row_evidence_binding.py scripts/bind_row_evidence.py; echo \"check rc=$?\"",
+          "exit_code": 0,
+          "output_sha": "6e58088bddb92605d46bb75e919e8ca8df0bc53b614df5e817b0e2dffb467588"
+        },
+        {
+          "tool": "sandbox_write",
+          "command": "sandbox_write {\"content\": \"D0 Reachability: PASS \\u2014 auger.py:14969 sub.add_parser(\\\"start\\\") + auger.py:14974 s.set_defaults(fn=cmd_start); cmd_start (auger.py:4864) calls _insert_project_row (line 4901) and the explicit-id refusal at lines 4879-4883. The fix is on the live `auger start` path; test_start_refuses_an_existing_explicit_id exercises it through run_cli_exit.\\nD1 Seam: PASS \\u2014 cmd_start uses result from _insert_project_row, unwraps the substrate echo (minted, lines 4903-4916) and prints \\\"project {pid}\\\" (line 4921) and seeds under the suffixed pid via remember(ns, f\\\"/auger/{pid}/seed\\\") (line 4918). Test 5 asserts the printed suffix matches the inserted row id (ids_seen == [\\\"P-17200000000-1\\\", \\\"P-17200000001-1\\\"]).\\nD2 Bounded retry: PASS \\u2014 auger.py:4855-4861: `suffix += 1; if suffix > 16: raise SystemExit(\\\"project id mint exhausted retries ... pass --id explicitly\\\")`. Non-duplicate failures re-raise immediately (lines 4852-4854).\\nD3 No collateral: PASS \\u2014 git status shows only `.gitreins/tasks.yaml` modified (workflow-state bookkeeping); auger.py restored byte-identical after red-checks (git checkout, verified by re-run 5 passed).\\n\", \"key\": \"derived_findings\"}",
+          "exit_code": 0,
+          "output_sha": "e4a4c57b89681cd3855a0ba606effdb8c4b5f2a56449f9d08186565517fb0483"
+        }
+      ]
+    },
+    "fix_verification": {
+      "id": "fix_verification",
+      "passed": true,
+      "any_failed": false,
+      "summary": "fix_verification: 4 finding(s) verified\n  \u2717 tier2:item_0 [unclassified] not_fixed: flagged line content could not be resolved to verify tests/test_start_project_ids.py; reported unhandled (fail-closed)\n  \u2717 tier2:item_2 [unclassified] partially_fixed: flagged code still present at auger.py:4812 (was :14969) \u2014 the region changed but the flagged code survives\n  \u2717 tier2:item_3 [unclassified] not_fixed: flagged code still present at auger.py:4901 \u2014 region unchanged\n  \u2717 tier2:item_4 [unclassified] partially_fixed: flagged code still present at auger.py:4857 (was :4848) \u2014 the region changed but the flagged code survives\n  \u26a0 verdict capped at needs_review by 4 unhandled finding(s)",
+      "steps": [
+        {
+          "id": "fix_verification",
+          "type": "fix_verification",
+          "passed": true,
+          "output": "fix_verification: 4 finding(s) verified\n  \u2717 tier2:item_0 [unclassified] not_fixed: flagged line content could not be resolved to verify tests/test_start_project_ids.py; reported unhandled (fail-closed)\n  \u2717 tier2:item_2 [unclassified] partially_fixed: flagged code still present at auger.py:4812 (was :14969) \u2014 the region changed but the flagged code survives\n  \u2717 tier2:item_3 [unclassified] not_fixed: flagged code still present at auger.py:4901 \u2014 region unchanged\n  \u2717 tier2:item_4 [unclassified] partially_fixed: flagged code still present at auger.py:4857 (was :4848) \u2014 the region changed but the flagged code survives\n  \u26a0 verdict capped at needs_review by 4 unhandled finding(s)",
+          "error": "",
+          "data": {
+            "dispositions": [
+              {
+                "finding_id": "tier2:item_0",
+                "severity": "",
+                "disposition": "not_fixed",
+                "evidence": "flagged line content could not be resolved to verify tests/test_start_project_ids.py; reported unhandled (fail-closed)",
+                "path": "tests/test_start_project_ids.py",
+                "line": null
+              },
+              {
+                "finding_id": "tier2:item_2",
+                "severity": "",
+                "disposition": "partially_fixed",
+                "evidence": "flagged code still present at auger.py:4812 (was :14969) \u2014 the region changed but the flagged code survives",
+                "path": "auger.py",
+                "line": 14969
+              },
+              {
+                "finding_id": "tier2:item_3",
+                "severity": "",
+                "disposition": "not_fixed",
+                "evidence": "flagged code still present at auger.py:4901 \u2014 region unchanged",
+                "path": "auger.py",
+                "line": 4901
+              },
+              {
+                "finding_id": "tier2:item_4",
+                "severity": "",
+                "disposition": "partially_fixed",
+                "evidence": "flagged code still present at auger.py:4857 (was :4848) \u2014 the region changed but the flagged code survives",
+                "path": "auger.py",
+                "line": 4848
+              }
+            ],
+            "counts": {
+              "not_fixed": 2,
+              "partially_fixed": 2
+            },
+            "verdict_cap": "needs_review",
+            "capped_findings": [
+              "tier2:item_0",
+              "tier2:item_2",
+              "tier2:item_3",
+              "tier2:item_4"
+            ]
+          }
+        }
+      ],
+      "dispositions": [
+        {
+          "finding_id": "tier2:item_0",
+          "severity": "",
+          "disposition": "not_fixed",
+          "evidence": "flagged line content could not be resolved to verify tests/test_start_project_ids.py; reported unhandled (fail-closed)",
+          "path": "tests/test_start_project_ids.py",
+          "line": null
+        },
+        {
+          "finding_id": "tier2:item_2",
+          "severity": "",
+          "disposition": "partially_fixed",
+          "evidence": "flagged code still present at auger.py:4812 (was :14969) \u2014 the region changed but the flagged code survives",
+          "path": "auger.py",
+          "line": 14969
+        },
+        {
+          "finding_id": "tier2:item_3",
+          "severity": "",
+          "disposition": "not_fixed",
+          "evidence": "flagged code still present at auger.py:4901 \u2014 region unchanged",
+          "path": "auger.py",
+          "line": 4901
+        },
+        {
+          "finding_id": "tier2:item_4",
+          "severity": "",
+          "disposition": "partially_fixed",
+          "evidence": "flagged code still present at auger.py:4857 (was :4848) \u2014 the region changed but the flagged code survives",
+          "path": "auger.py",
+          "line": 4848
+        }
+      ],
+      "verdict_cap": "needs_review"
+    }
+  },
+  "context_stats": {
+    "diff_source": "working-tree",
+    "diff_bytes": 991,
+    "total_context_bytes": 48960,
+    "prompt_bytes": 20438
+  },
+  "review": {
+    "reviewer_email": "totalwindupflightsystems@gmail.com",
+    "reviewer_name": "totalwindupflightsystems",
+    "commit_author_email": "totalwindupflightsystems@gmail.com",
+    "commit_author_name": "totalwindupflightsystems",
+    "self_review": true,
+    "findings": [
+      {
+        "severity": "low",
+        "file": "specs/.auger/judge-packets/AUG-201-PLAN-AUG-201-APPROVAL.json",
+        "line": 166,
+        "detection": "populated metadata field `worker_summary` is overwritten with null, discarding its recorded content",
+        "detail": "the closeout summary citing packet parity ef94f29b==brief==packet, plan 5a153f7f==ledger, and the aug202-judged worktree is replaced by null with no replacement provenance recorded",
+        "category": "unknown",
+        "fingerprint": "8082745277e76072ea794ffe80711159d363f223e81c7e5368d6e70c4bda842e",
+        "state": "ACTIVE",
+        "echo": "[low][unknown] specs/.auger/judge-packets/AUG-201-PLAN-AUG-201-APPROVAL.json:166 \u2014 populated metadata field `worker_summary` is overwritten with null, discarding its recorded content\nthe closeout summary citing packet parity ef94f29b==brief==packet, plan 5a153f7f==ledger, and the aug202-judged worktree is replaced by null with no replacement provenance recorded"
+      }
+    ],
+    "summary": "The diff only flips two task-tracker status entries from pending to in_progress in .gitreins/tasks.yaml, preserving YAML structure and surrounding conventions; no code, wiring, tests, or logic are touched, so no evidenced defects are present.",
+    "review_state": {
+      "emitted": [
+        {
+          "severity": "low",
+          "file": "specs/.auger/judge-packets/AUG-201-PLAN-AUG-201-APPROVAL.json",
+          "line": 166,
+          "detection": "populated metadata field `worker_summary` is overwritten with null, discarding its recorded content",
+          "detail": "the closeout summary citing packet parity ef94f29b==brief==packet, plan 5a153f7f==ledger, and the aug202-judged worktree is replaced by null with no replacement provenance recorded",
+          "category": "unknown",
+          "fingerprint": "8082745277e76072ea794ffe80711159d363f223e81c7e5368d6e70c4bda842e",
+          "state": "ACTIVE",
+          "echo": "[low][unknown] specs/.auger/judge-packets/AUG-201-PLAN-AUG-201-APPROVAL.json:166 \u2014 populated metadata field `worker_summary` is overwritten with null, discarding its recorded content\nthe closeout summary citing packet parity ef94f29b==brief==packet, plan 5a153f7f==ledger, and the aug202-judged worktree is replaced by null with no replacement provenance recorded"
+        }
+      ],
+      "carried": [
+        "8082745277e76072ea794ffe80711159d363f223e81c7e5368d6e70c4bda842e"
+      ],
+      "summary": {
+        "new": 0,
+        "carried": 1,
+        "resolved": 16
+      }
+    }
+  },
+  "second_opinion": {
+    "ran": true,
+    "verdict": "fail",
+    "summary": "The evidence block contains only the header \"Tier 1 guard-lane outcomes (mechanical checks):\" with no actual outputs \u2014 there is no fresh run of tests/test_start_project_ids.py, no per-test results demonstrating the 409 retry with -N suffix, loud non-duplicate failure, typed explicit-id refusal, or same-second double-start, and no gate.sh excerpt or ruff format/check output. The PROOF criteria ther",
+    "model": "glm-5.3-flash"
+  },
+  "tier1": {
+    "passed": true,
+    "any_failed": false,
+    "summary": "  \u2713 lint: scanners: nice=nice -n 10\n  \u2713 secrets: secrets: scanners=gitleaks+builtin cross-check\n  \u2713 tests: scanners: nice=nice -n 10",
+    "source": "pipeline",
+    "lanes": {},
+    "total_wall_seconds": 0.0
+  },
+  "review_scope": "repo-read",
+  "criterion_source": "task+derived",
+  "summary": "Stage tier1: PASS\n    \u2713 lint: scanners: nice=nice -n 10\n  \u2713 secrets: secrets: scanners=gitleaks+builtin cross-check\n  \u2713 tests: scanners: nice=nice -n 10\n\nStage tier2: FAIL\n  COMPLETE\n  \u2014 PROOF: a fresh run tests/test_start_project_ids.py all pass; the first test proves a duplicate-key 409 mint is retried with a -N suffix and the second proves a non-duplicate failure stays loud; the third pins the typed explicit-id refusal and the fourth pins two starts inside one wall-clock second. FAILIF: any test fails, or an explicit duplicate id emits a raw substrate body. [band: pass]: Fresh run `DUCKBRAIN_URL=http://127.0.0.1:3000 .venv/bin/python -m pytest -q tests/test_start_project_ids.py` \u2192 exit 0, \"5 passed in 0.03s\" (re-run after red-check restore). Test order in file: test_gate_arm_names_start_project_ids, then (1) test_project_row_mint_suffixes_once_on_duplicate_key asserts calls == [\"P-20261202165020\", \"P-20261202165020-1\"] and result[\"row\"][0][\"id\"] == \"P-20261202165020-1\" (the -N suffix retry on 409); (2) test_project_row_mint_refuses_non_duplicate_failures uses pytest.raises(SystemExit, match=\"namespace write lock held by pid 7\") (non-duplicate stays loud); (3) test_start_refuses_an_existing_explicit_id asserts rc!=0, \"refused: project id 'P-FIXED' already exists\", 'old-project' named, and \"Duplicate primary key\"/\"DUPLICATE_KEY\" NOT in message+out with insert_calls == [] \u2014 the typed refusal fires before any insert so no raw substrate body can appear; (4) test_start_survives_two_mints_in_one_second asserts two starts in the same second both succeed, ids_seen == [\"P-17200000000-1\", \"P-17200000001-1\"]. RED-CHECKS: mutating auger.py:4852 so the retry gate always re-raises \u2192 \"2 failed, 3 passed\" (both mint tests fail); deleting the explicit-id refusal at auger.py:4879-4883 \u2192 test_start_refuses_an_existing_explicit_id FAILED. Tests genuinely pin the behavior; tree restored (git status: only .gitreins/tasks.yaml).\n  \u2713 PROOF: tests/gate.sh names tests/test_start_project_ids.py in its pytest arm and ruff format/check are green on the touched files. FAILIF: the arm drops the file, or a formatting/lint failure is present. [band: pass]: `grep -n test_start_project_ids tests/gate.sh` \u2192 line 273: the pytest arm argv is `... -m pytest tests/test_auger.py tests/test_start_project_ids.py tests/test_row_evidence_binding.py ...` (file present in the arm). ruff 0.15.22 (the gate's pinned version, /home/kara/.local/bin/ruff): `ruff format --check auger.py tests/test_start_project_ids.py tests/test_auger.py tests/test_row_evidence_binding.py scripts/bind_row_evidence.py` \u2192 \"5 files already formatted\" rc=0; `ruff check <same 5 files>` \u2192 \"All checks passed!\" rc=0. Prior-stage tier-1 gate run also ended exit 0 with \"All checks passed!\" and \"GATE PASS\".\n  \u2014 Reachability: the AUG-223 fix is on the live `auger start` entrypoint path, not dead code [band: pass]: auger.py:14969 `sub.add_parser(\"start\", ...)` and auger.py:14974 `s.set_defaults(fn=cmd_start)`; cmd_start (auger.py:4864) calls _insert_project_row at auger.py:4901 and the explicit-id refusal sits at auger.py:4879-4883. tests/test_start_project_ids.py:66-87 exercises it through run_cli_exit([\"-n\", ..., \"start\", \"--id\", \"P-FIXED\", ...]).\n  \u2014 Seam: the suffixed mint is what the row, seed key and output actually carry (writer/consumer agree) [band: pass]: auger.py:4901-4921: cmd_start takes _insert_project_row's result, unwraps the substrate POST echo (minted, incl. nested row list, auger.py:4903-4916), adopts it as pid, seeds under it via remember(ns, f\"/auger/{pid}/seed\") (auger.py:4918) and prints \"project {pid}\" (auger.py:4921). test_start_survives_two_mints_in_one_second asserts the printed suffix matches the inserted row id: ids_seen == [\"P-17200000000-1\", \"P-17200000001-1\"].\n  \u2014 Failure path: the mint retry is bounded and only swallows duplicate-key 409s; other failures propagate [band: pass]: auger.py:4848-4861: non-duplicate messages re-raise immediately (4852-4854, pinned by test_project_row_mint_refuses_non_duplicate_failures); suffix increments per collision and `if suffix > 16` raises a typed \"project id mint exhausted retries ... pass --id explicitly\" exit (4855-4861), so the loop terminates.\n  \u2713 No collateral damage: the landed product commit leaves the tree consistent and other AUG-223-adjacent surfaces untouched [band: pass]: Commit c06e2c5 stat: 8 files, all belonging to the four intended rows; AUG-223's product is confined to auger.py (+56), tests/gate.sh (arm line 273), tests/test_start_project_ids.py (+127). Working tree clean except .gitreins/tasks.yaml (workflow bookkeeping). Ruff green on all 5 touched python files (rc=0 both arms); focused suite 5 passed after restore.\n  \u2717 Coverage FAILED \u2014 not verifiable \u2014 needs human review: PROOF: a fresh run tests/test_start_project_ids.py all pass; the first test proves a duplicate-key 409 mint is retried with a -N suffix and the second proves a non-duplicate failure stays loud; the third pins the typed explicit-id refusal and the fourth pins two starts inside one wall-clock second. FAILIF: any test fails, or an explicit duplicate id emits a raw substrate body.\nBoth criteria pass with direct evidence: the focused suite is 5/5 green with mutation red-checks proving it pins the -N mint retry, the loud non-duplicate failure, the typed explicit-id refusal (no raw substrate body, insert_calls==[]) and the same-second double mint; the gate arm names the file and pinned ruff 0.15.22 is format/check green on all touched files. [uncovered failure paths: failure mode 0 (TOCTOU race on explicit --id: the pre-check (select_or_empty) can pass, then a concurrent start inserts the same id first; the duplicate 409 then goes through _insert_project_row, which silently re-mints as <id>-1 instead of the typed refusal): detected_by is empty \u2014 uncovered failure path]\n\nStage fix_verification: PASS\n  fix_verification: 4 finding(s) verified\n  \u2717 tier2:item_0 [unclassified] not_fixed: flagged line content could not be resolved to verify tests/test_start_project_ids.py; reported unhandled (fail-closed)\n  \u2717 tier2:item_2 [unclassified] partially_fixed: flagged code still present at auger.py:4812 (was :14969) \u2014 the region changed but the flagged code survives\n  \u2717 tier2:item_3 [unclassified] not_fixed: flagged code still present at auger.py:4901 \u2014 region unchanged\n  \u2717 tier2:item_4 [unclassified] partially_fixed: flagged code still present at auger.py:4857 (was :4848) \u2014 the region changed but the flagged code survives\n  \u26a0 verdict capped at needs_review by 4 unhandled finding(s)\n\nReview scope: repo-read (whole worktree; criteria source: task+derived)\n\nOverall: FAIL \u2717",
+  "review_quality": {
+    "finding_categories": {
+      "other": 1
+    },
+    "findings": 1,
+    "finding_rate": 0.5
+  },
+  "evaluated_at": "2026-12-07T16:30:31.171181",
+  "version": "0.23.0",
+  "supersedes": null,
+  "superseded_by": null,
+  "evidence": {
+    "collected_at": "2026-12-07T16:30:31.335840+00:00",
+    "items": [
+      {
+        "name": "patch",
+        "label": "Stamped commit patch (stamped commit only \u2014 not necessarily the full task fix)",
+        "file": "commit.patch",
+        "bytes": 31924,
+        "truncated": false,
+        "source": "git show c06e2c5d605c"
+      },
+      {
+        "name": "worktree",
+        "label": "Working-tree diff (graded)",
+        "file": "worktree.patch",
+        "bytes": 992,
+        "truncated": false,
+        "source": "git diff HEAD (working tree)"
+      }
+    ],
+    "task_id": "AUG-223"
+  },
+  "proofs": {
+    "path": "proofs.json",
+    "entries": 27,
+    "bytes": 49848
+  }
+}

@@ -1,0 +1,613 @@
+{
+  "task_id": "AUG-223",
+  "task_title": "AUG-223: project-id mint collision + explicit-id refusal; close on the landed implementation",
+  "task_criteria": [
+    "PROOF: a fresh run tests/test_start_project_ids.py all pass; the first test proves a duplicate-key 409 mint is retried with a -N suffix and the second proves a non-duplicate failure stays loud; the third pins the typed explicit-id refusal and the fourth pins two starts inside one wall-clock second. FAILIF: any test fails, or an explicit duplicate id emits a raw substrate body.",
+    "PROOF: tests/gate.sh names tests/test_start_project_ids.py in its pytest arm and ruff format/check are green on the touched files. FAILIF: the arm drops the file, or a formatting/lint failure is present."
+  ],
+  "passed": false,
+  "worktree": "/home/kara/auger",
+  "branch": "main",
+  "commit": "d53b4a0444c6922f17fa5f7bb59cd060dac4790a",
+  "pass_class": "judged",
+  "tier2_skipped": false,
+  "working_tree_content_fingerprint": "bf3bce04aab5288d68e9274830082632f98d3995021fad638f5c3a8b391e0c81",
+  "working_tree_dirty_path_count": 13,
+  "items": [
+    {
+      "criterion": "PROOF: a fresh run tests/test_start_project_ids.py all pass; the first test proves a duplicate-key 409 mint is retried with a -N suffix and the second proves a non-duplicate failure stays loud; the third pins the typed explicit-id refusal and the fourth pins two starts inside one wall-clock second. FAILIF: any test fails, or an explicit duplicate id emits a raw substrate body.",
+      "detail": "Fresh run: `env DUCKBRAIN_URL=http://127.0.0.1:3000 .venv/bin/python -m pytest -p no:cacheprovider -q tests/test_start_project_ids.py -v` -> exit 0, '6 passed in 0.03s'. All four named pins exist and pass (the file leads with a gate-arm meta-test, then the pins): test_project_row_mint_suffixes_once_on_duplicate_key asserts calls==['P-20261202165020','P-20261202165020-1'] and the returned row id is suffixed (test lines 41-48); test_project_row_mint_refuses_non_duplicate_failures asserts SystemExit match 'namespace write lock held by pid 7' (non-duplicate stays loud); test_start_refuses_an_existing_explicit_id asserts 'refused: project id \\'P-FIXED\\' already exists', asserts 'Duplicate primary key' and 'DUPLICATE_KEY' ABSENT from output and insert_calls==[] \u2014 no raw substrate body (lines 88-97); test_start_survives_two_mints_in_one_second pins two minted starts under a fixed clock -> ids_seen==['P-20261207170000','P-20261207170000-1']. Implementation is real and wired: auger.py:4843-4875 (_insert_project_row: DUPLICATE_KEY-only retry, -N suffix, bounded at 16), auger.py:4888-4893 (explicit-id pre-check typed refusal naming the existing project), auger.py:4911 (allow_suffix=not bool(a.id) so the race window refuses typed, per auger.py:4859-4864), argparse '--id' on the start parser at auger.py:14979-14981.",
+      "rubric_band": "pass",
+      "status": "NOT_VERIFIABLE"
+    },
+    {
+      "criterion": "PROOF: tests/gate.sh names tests/test_start_project_ids.py in its pytest arm and ruff format/check are green on the touched files. FAILIF: the arm drops the file, or a formatting/lint failure is present.",
+      "detail": "tests/gate.sh:273 \u2014 run_pytest_arm invokes `-m pytest tests/test_auger.py tests/test_start_project_ids.py ...` (grep hit; the file is the second entry; test_gate_arm_names_start_project_ids also asserts this and passes). Touched files per the AUG-223 commits (c06e2c5, d53b4a0) are auger.py, tests/test_start_project_ids.py and tests/gate.sh (shell, not ruff-lintable). ruff 0.15.22 (the repo's pinned version per gate.sh:311's error text): `ruff check auger.py tests/test_start_project_ids.py` -> 'All checks passed!' EXIT=0; `ruff format --check auger.py tests/test_start_project_ids.py` -> '2 files already formatted' EXIT=0.",
+      "rubric_band": "pass",
+      "status": "NOT_VERIFIABLE"
+    },
+    {
+      "criterion": "The AUG-223 closure's board evidence is machine-resolvable: the complete board row binds only run ids that resolve to its own task's passing verdict artifacts (or none:-typed absences) \u2014 the repo's standing A12 invariant enforced by tests/test_board_evidence_audit.py and scripts/audit_board_evidence.py",
+      "detail": "The worktree closure (this task's own landed diff: .coding-hermes/board/tasks.jsonl AUG-223 row flipped to complete with evidence [{'run_id':'auger-dogfood-2026-12-02-16-14-05'},{'run_id':'ade0b42e'}]; events.jsonl id 840 'evidence_run_id ade0b42e') binds an unresolvable label AND its own failed verdict. Command evidence: `.venv/bin/python scripts/audit_board_evidence.py --board .coding-hermes/board/tasks.jsonl` prints 'LABEL AUG-223 detail.evidence[].run_id=auger-dogfood-2026-12-02-16-14-05 resolves to no verdict file', 'FAILVERDICT AUG-223 ade0b42e verdict passed=false \u2014 a complete row stands on a failing verdict', 'RESULT: FAIL'. The dogfood id exists only under .coding-hermes/evidence/ (verdict_index globs .gitreins/history/*/*/verdict.json; 2026-12-02 history holds only 8-hex dirs), and the ONLY two AUG-223 verdicts in history (ade0b42e, ee19bbd3) both read passed=false \u2014 grep -rl 'AUG-223' .gitreins/history/*/*/verdict.json found exactly those two, no passing one. The HEAD board audited standalone prints 'RESULT: OK', proving this closure introduced the defect.",
+      "rubric_band": "fail",
+      "status": "FAIL",
+      "derived": true
+    },
+    {
+      "criterion": "The repo's gate battery is green at the closure point: flipping the AUG-223 board row to complete must not leave any gate-named test red",
+      "detail": "tests/test_board_evidence_audit.py is named in the gate arm (tests/gate.sh:273) and its test_no_complete_row_carries_a_fabricated_label reads the WORKTREE board, so the gate fails the moment this closure flips AUG-223 to complete with the unresolvable dogfood binding. Prior tier-1 gate run: exit_code 1, '1 failed, 1007 passed, 4 skipped in 613.87s', the one failure being exactly this test with offenders [('AUG-223', 'auger-dogfood-2026-12-02-16-14-05')]. Reproduced fresh: `pytest tests/test_board_evidence_audit.py` -> '1 failed, 18 passed'; `git show HEAD:.coding-hermes/board/tasks.jsonl` audited via scripts/audit_board_evidence.py -> 'RESULT: OK', so the red is new with this closure, not inherited.",
+      "rubric_band": "fail",
+      "status": "NOT_VERIFIABLE",
+      "derived": true
+    }
+  ],
+  "not_reviewed": {
+    "reason": "Focused verification: read every changed file for this task (auger.py start path, tests/test_start_project_ids.py, tests/gate.sh arm, board/tasks.jsonl + events.jsonl diffs, .gitreins/tasks.yaml diff, history verdict artifacts), ran the focused suite fresh, ran both ruff arms, and reproduced the single failing gate test fresh; the full ~1008-test gate battery was not re-run end-to-end by this review (613s prior-stage run stands as that evidence)",
+    "areas": [
+      "the remaining 1007 gate tests beyond the focused reproductions (covered by the prior-stage 613.87s run, 1 failed / 1007 passed)",
+      "tests/smoke.sh live DuckBrain arm (not run in this review)"
+    ]
+  },
+  "standards_findings": [],
+  "standards_lens": {
+    "ran": true,
+    "files": [
+      "CONTRIBUTING.md"
+    ]
+  },
+  "merge_recommendation": "changes_required",
+  "stages": {
+    "tier1": {
+      "id": "tier1",
+      "passed": false,
+      "any_failed": true,
+      "summary": "  \u2713 lint: scanners: nice=nice -n 10\n  \u2713 secrets: secrets: scanners=gitleaks+builtin cross-check\n  \u2717 tests: scanners: nice=nice -n 10",
+      "steps": [
+        {
+          "id": "lint",
+          "type": "script",
+          "passed": true,
+          "output": "scanners: nice=nice -n 10\n",
+          "error": "",
+          "data": {
+            "exit_code": 0
+          }
+        },
+        {
+          "id": "secrets",
+          "type": "script",
+          "passed": true,
+          "output": "secrets: scanners=gitleaks+builtin cross-check\nsecrets: gitleaks bound=timeout 600s (0=off)\nscanners: nice=nice -n 10\nsecrets: gitleaks scope=repo-root /home/kara/auger\nsecrets: gitleaks parallelism=GOMAXPROCS=4\n12:23PM INF scanned ~10150592 bytes (10.15 MB) in 3.62s\n12:23PM INF no leaks found\nsecrets: gitleaks: clean\nsecrets: builtin cross-check: Scanned 1382 files \u2014 clean (excluded harness state: .gitreins/**)\nsecrets: builtin cross-check status: clean\n",
+          "error": "",
+          "data": {
+            "exit_code": 0,
+            "secrets_scanners": [
+              "gitleaks",
+              "builtin"
+            ]
+          }
+        },
+        {
+          "id": "tests",
+          "type": "script",
+          "passed": false,
+          "output": "scanners: nice=nice -n 10\ngate pytest interpreter: /home/kara/auger/.venv/bin/python\n== gate mode: FULL gate ==\n== syntax ==\n== lint ==\nAll checks passed!\n== pytest ==\n........................................................................ [  7%]\n........................................................................ [ 14%]\n........................................................................ [ 21%]\n........................................................................ [ 28%]\n..........................................................s............. [ 35%]\n........................................................................ [ 42%]\n...s.................................................................... [ 49%]\n........................................................................ [ 56%]\n........................................................................ [ 64%]\n........................................................................ [ 71%]\n........................................................................ [ 78%]\n......................................................F................. [ 85%]\n........................................................................ [ 92%]\nss...................................................................... [ 99%]\n....                                                                     [100%]\n=================================== FAILURES ===================================\n_______________ test_no_complete_row_carries_a_fabricated_label ________________\n\n    def test_no_complete_row_carries_a_fabricated_label() -> None:\n        index = verdict_index()\n        offenders = []\n        for line in BOARD.read_text(encoding=\"utf-8\").splitlines():\n            if not line.strip():\n                continue\n            board_row = json.loads(line)\n            if board_row.get(\"status\") != \"complete\":\n                continue\n            detail = board_row.get(\"detail\")\n            entries = detail.get(\"evidence\") if isinstance(detail, dict) else None\n            for entry in entries or []:\n                if not isinstance(entry, dict):\n                    continue\n                value = entry.get(\"run_id\")\n                if value is None or (isinstance(value, str) and value.startswith(\"none:\")):\n                    continue\n\n\u2026 [1223 chars omitted \u2014 12 line(s)] \u2026\nSKIPPED [1] tests/test_upgrade_path.py:228: end-to-end leg builds 3 venvs (~30s); set AUGER_UPGRADE_VERIFY_LIVE=1 to run scripts/upgrade-verify.sh for real\nSKIPPED [1] tests/test_spec_ingest.py:369: code-factory: upstream source drift past the manifest's recorded revision (corpus bound to f72dce5a1cc8869232c2993aad21eca5b455095b, live tree at 8230aa04c7081299b38a7a83826d1451c4eb4851); first containment break at code-factory/specs/ENVELOPE.md/CF-ENVELOPE-OK-IS-THE-VERDICT-STATUS-IS-TH-S003 \u2014 regenerate corpora/code-factory with scripts/ingest_markdown_specs.py to re-bind; the portable digest leg (test_shipped_block_digests_match_manifest) covered the shipped corpus's integrity here\nSKIPPED [1] tests/test_spec_ingest.py:369: auger-docs: upstream source drift past the manifest's recorded revision (corpus bound to 80598140eb510837586e43757415c6681cf5aed6, live tree at d53b4a0444c6922f17fa5f7bb59cd060dac4790a); first containment break at docs/SPEC-CORPUS.md/AD-SPEC-CORPUS-PREAMBLE-S000 \u2014 regenerate corpora/auger-docs with scripts/ingest_markdown_specs.py to re-bind; the portable digest leg (test_shipped_block_digests_match_manifest) covered the shipped corpus's integrity here\n1 failed, 1007 passed, 4 skipped in 613.87s (0:10:13)\n",
+          "error": "",
+          "data": {
+            "exit_code": 1,
+            "pytest_outcome": {
+              "kind": "failed",
+              "detail": "1 failure(s)",
+              "first_failing_test": null,
+              "failures": 1,
+              "interrupted": false
+            }
+          }
+        }
+      ],
+      "coverage": "secrets+lint+tests"
+    },
+    "tier2": {
+      "id": "tier2",
+      "passed": false,
+      "any_failed": true,
+      "summary": "INCOMPLETE\n  \u2014 PROOF: a fresh run tests/test_start_project_ids.py all pass; the first test proves a duplicate-key 409 mint is retried with a -N suffix and the second proves a non-duplicate failure stays loud; the third pins the typed explicit-id refusal and the fourth pins two starts inside one wall-clock second. FAILIF: any test fails, or an explicit duplicate id emits a raw substrate body. [band: pass]: Fresh run: `env DUCKBRAIN_URL=http://127.0.0.1:3000 .venv/bin/python -m pytest -p no:cacheprovider -q tests/test_start_project_ids.py -v` -> exit 0, '6 passed in 0.03s'. All four named pins exist and pass (the file leads with a gate-arm meta-test, then the pins): test_project_row_mint_suffixes_once_on_duplicate_key asserts calls==['P-20261202165020','P-20261202165020-1'] and the returned row id is suffixed (test lines 41-48); test_project_row_mint_refuses_non_duplicate_failures asserts SystemExit match 'namespace write lock held by pid 7' (non-duplicate stays loud); test_start_refuses_an_existing_explicit_id asserts 'refused: project id \\'P-FIXED\\' already exists', asserts 'Duplicate primary key' and 'DUPLICATE_KEY' ABSENT from output and insert_calls==[] \u2014 no raw substrate body (lines 88-97); test_start_survives_two_mints_in_one_second pins two minted starts under a fixed clock -> ids_seen==['P-20261207170000','P-20261207170000-1']. Implementation is real and wired: auger.py:4843-4875 (_insert_project_row: DUPLICATE_KEY-only retry, -N suffix, bounded at 16), auger.py:4888-4893 (explicit-id pre-check typed refusal naming the existing project), auger.py:4911 (allow_suffix=not bool(a.id) so the race window refuses typed, per auger.py:4859-4864), argparse '--id' on the start parser at auger.py:14979-14981.\n  \u2014 PROOF: tests/gate.sh names tests/test_start_project_ids.py in its pytest arm and ruff format/check are green on the touched files. FAILIF: the arm drops the file, or a formatting/lint failure is present. [band: pass]: tests/gate.sh:273 \u2014 run_pytest_arm invokes `-m pytest tests/test_auger.py tests/test_start_project_ids.py ...` (grep hit; the file is the second entry; test_gate_arm_names_start_project_ids also asserts this and passes). Touched files per the AUG-223 commits (c06e2c5, d53b4a0) are auger.py, tests/test_start_project_ids.py and tests/gate.sh (shell, not ruff-lintable). ruff 0.15.22 (the repo's pinned version per gate.sh:311's error text): `ruff check auger.py tests/test_start_project_ids.py` -> 'All checks passed!' EXIT=0; `ruff format --check auger.py tests/test_start_project_ids.py` -> '2 files already formatted' EXIT=0.\n  \u2717 The AUG-223 closure's board evidence is machine-resolvable: the complete board row binds only run ids that resolve to its own task's passing verdict artifacts (or none:-typed absences) \u2014 the repo's standing A12 invariant enforced by tests/test_board_evidence_audit.py and scripts/audit_board_evidence.py [band: fail]: The worktree closure (this task's own landed diff: .coding-hermes/board/tasks.jsonl AUG-223 row flipped to complete with evidence [{'run_id':'auger-dogfood-2026-12-02-16-14-05'},{'run_id':'ade0b42e'}]; events.jsonl id 840 'evidence_run_id ade0b42e') binds an unresolvable label AND its own failed verdict. Command evidence: `.venv/bin/python scripts/audit_board_evidence.py --board .coding-hermes/board/tasks.jsonl` prints 'LABEL AUG-223 detail.evidence[].run_id=auger-dogfood-2026-12-02-16-14-05 resolves to no verdict file', 'FAILVERDICT AUG-223 ade0b42e verdict passed=false \u2014 a complete row stands on a failing verdict', 'RESULT: FAIL'. The dogfood id exists only under .coding-hermes/evidence/ (verdict_index globs .gitreins/history/*/*/verdict.json; 2026-12-02 history holds only 8-hex dirs), and the ONLY two AUG-223 verdicts in history (ade0b42e, ee19bbd3) both read passed=false \u2014 grep -rl 'AUG-223' .gitreins/history/*/*/verdict.json found exactly those two, no passing one. The HEAD board audited standalone prints 'RESULT: OK', proving this closure introduced the defect.\n  \u2014 The repo's gate battery is green at the closure point: flipping the AUG-223 board row to complete must not leave any gate-named test red [band: fail]: tests/test_board_evidence_audit.py is named in the gate arm (tests/gate.sh:273) and its test_no_complete_row_carries_a_fabricated_label reads the WORKTREE board, so the gate fails the moment this closure flips AUG-223 to complete with the unresolvable dogfood binding. Prior tier-1 gate run: exit_code 1, '1 failed, 1007 passed, 4 skipped in 613.87s', the one failure being exactly this test with offenders [('AUG-223', 'auger-dogfood-2026-12-02-16-14-05')]. Reproduced fresh: `pytest tests/test_board_evidence_audit.py` -> '1 failed, 18 passed'; `git show HEAD:.coding-hermes/board/tasks.jsonl` audited via scripts/audit_board_evidence.py -> 'RESULT: OK', so the red is new with this closure, not inherited.\n  \u2717 Coverage FAILED \u2014 not verifiable \u2014 needs human review: PROOF: a fresh run tests/test_start_project_ids.py all pass; the first test proves a duplicate-key 409 mint is retried with a -N suffix and the second proves a non-duplicate failure stays loud; the third pins the typed explicit-id refusal and the fourth pins two starts inside one wall-clock second. FAILIF: any test fails, or an explicit duplicate id emits a raw substrate body.; PROOF: tests/gate.sh names tests/test_start_project_ids.py in its pytest arm and ruff format/check are green on the touched files. FAILIF: the arm drops the file, or a formatting/lint failure is present.\nThe AUG-223 code and tests genuinely land \u2014 all six focused tests pass fresh with the four named pins, the gate arm names the file, and ruff is green \u2014 but the task's own board closure cites its FAILED judge verdict plus an unresolvable dogfood label, which turns the repo's evidence-audit test (and therefore the gate) red at the closure point, so the task cannot stand as complete.",
+      "steps": [
+        {
+          "id": "tier2",
+          "type": "ai_eval",
+          "passed": false,
+          "output": "INCOMPLETE\n  \u2014 PROOF: a fresh run tests/test_start_project_ids.py all pass; the first test proves a duplicate-key 409 mint is retried with a -N suffix and the second proves a non-duplicate failure stays loud; the third pins the typed explicit-id refusal and the fourth pins two starts inside one wall-clock second. FAILIF: any test fails, or an explicit duplicate id emits a raw substrate body. [band: pass]: Fresh run: `env DUCKBRAIN_URL=http://127.0.0.1:3000 .venv/bin/python -m pytest -p no:cacheprovider -q tests/test_start_project_ids.py -v` -> exit 0, '6 passed in 0.03s'. All four named pins exist and pass (the file leads with a gate-arm meta-test, then the pins): test_project_row_mint_suffixes_once_on_duplicate_key asserts calls==['P-20261202165020','P-20261202165020-1'] and the returned row id is suffixed (test lines 41-48); test_project_row_mint_refuses_non_duplicate_failures asserts SystemExit match 'namespace write lock held by pid 7' (non-duplicate stays loud); test_start_refuses_an_existing_explicit_id asserts 'refused: project id \\'P-FIXED\\' already exists', asserts 'Duplicate primary key' and 'DUPLICATE_KEY' ABSENT from output and insert_calls==[] \u2014 no raw substrate body (lines 88-97); test_start_survives_two_mints_in_one_second pins two minted starts under a fixed clock -> ids_seen==['P-20261207170000','P-20261207170000-1']. Implementation is real and wired: auger.py:4843-4875 (_insert_project_row: DUPLICATE_KEY-only retry, -N suffix, bounded at 16), auger.py:4888-4893 (explicit-id pre-check typed refusal naming the existing project), auger.py:4911 (allow_suffix=not bool(a.id) so the race window refuses typed, per auger.py:4859-4864), argparse '--id' on the start parser at auger.py:14979-14981.\n\n\u2026 [3121 chars omitted \u2014 3 line(s)] \u2026\n  \u2717 Coverage FAILED \u2014 not verifiable \u2014 needs human review: PROOF: a fresh run tests/test_start_project_ids.py all pass; the first test proves a duplicate-key 409 mint is retried with a -N suffix and the second proves a non-duplicate failure stays loud; the third pins the typed explicit-id refusal and the fourth pins two starts inside one wall-clock second. FAILIF: any test fails, or an explicit duplicate id emits a raw substrate body.; PROOF: tests/gate.sh names tests/test_start_project_ids.py in its pytest arm and ruff format/check are green on the touched files. FAILIF: the arm drops the file, or a formatting/lint failure is present.\nThe AUG-223 code and tests genuinely land \u2014 all six focused tests pass fresh with the four named pins, the gate arm names the file, and ruff is green \u2014 but the task's own board closure cites its FAILED judge verdict plus an unresolvable dogfood label, which turns the repo's evidence-audit test (and therefore the gate) red at the closure point, so the task cannot stand as complete.",
+          "error": "",
+          "data": {
+            "verdict": "INCOMPLETE",
+            "items": [
+              {
+                "criterion": "PROOF: a fresh run tests/test_start_project_ids.py all pass; the first test proves a duplicate-key 409 mint is retried with a -N suffix and the second proves a non-duplicate failure stays loud; the third pins the typed explicit-id refusal and the fourth pins two starts inside one wall-clock second. FAILIF: any test fails, or an explicit duplicate id emits a raw substrate body.",
+                "detail": "Fresh run: `env DUCKBRAIN_URL=http://127.0.0.1:3000 .venv/bin/python -m pytest -p no:cacheprovider -q tests/test_start_project_ids.py -v` -> exit 0, '6 passed in 0.03s'. All four named pins exist and pass (the file leads with a gate-arm meta-test, then the pins): test_project_row_mint_suffixes_once_on_duplicate_key asserts calls==['P-20261202165020','P-20261202165020-1'] and the returned row id is suffixed (test lines 41-48); test_project_row_mint_refuses_non_duplicate_failures asserts SystemExit match 'namespace write lock held by pid 7' (non-duplicate stays loud); test_start_refuses_an_existing_explicit_id asserts 'refused: project id \\'P-FIXED\\' already exists', asserts 'Duplicate primary key' and 'DUPLICATE_KEY' ABSENT from output and insert_calls==[] \u2014 no raw substrate body (lines 88-97); test_start_survives_two_mints_in_one_second pins two minted starts under a fixed clock -> ids_seen==['P-20261207170000','P-20261207170000-1']. Implementation is real and wired: auger.py:4843-4875 (_insert_project_row: DUPLICATE_KEY-only retry, -N suffix, bounded at 16), auger.py:4888-4893 (explicit-id pre-check typed refusal naming the existing project), auger.py:4911 (allow_suffix=not bool(a.id) so the race window refuses typed, per auger.py:4859-4864), argparse '--id' on the start parser at auger.py:14979-14981.",
+                "rubric_band": "pass",
+                "status": "NOT_VERIFIABLE"
+              },
+              {
+                "criterion": "PROOF: tests/gate.sh names tests/test_start_project_ids.py in its pytest arm and ruff format/check are green on the touched files. FAILIF: the arm drops the file, or a formatting/lint failure is present.",
+                "detail": "tests/gate.sh:273 \u2014 run_pytest_arm invokes `-m pytest tests/test_auger.py tests/test_start_project_ids.py ...` (grep hit; the file is the second entry; test_gate_arm_names_start_project_ids also asserts this and passes). Touched files per the AUG-223 commits (c06e2c5, d53b4a0) are auger.py, tests/test_start_project_ids.py and tests/gate.sh (shell, not ruff-lintable). ruff 0.15.22 (the repo's pinned version per gate.sh:311's error text): `ruff check auger.py tests/test_start_project_ids.py` -> 'All checks passed!' EXIT=0; `ruff format --check auger.py tests/test_start_project_ids.py` -> '2 files already formatted' EXIT=0.",
+                "rubric_band": "pass",
+                "status": "NOT_VERIFIABLE"
+              },
+              {
+                "criterion": "The AUG-223 closure's board evidence is machine-resolvable: the complete board row binds only run ids that resolve to its own task's passing verdict artifacts (or none:-typed absences) \u2014 the repo's standing A12 invariant enforced by tests/test_board_evidence_audit.py and scripts/audit_board_evidence.py",
+                "detail": "The worktree closure (this task's own landed diff: .coding-hermes/board/tasks.jsonl AUG-223 row flipped to complete with evidence [{'run_id':'auger-dogfood-2026-12-02-16-14-05'},{'run_id':'ade0b42e'}]; events.jsonl id 840 'evidence_run_id ade0b42e') binds an unresolvable label AND its own failed verdict. Command evidence: `.venv/bin/python scripts/audit_board_evidence.py --board .coding-hermes/board/tasks.jsonl` prints 'LABEL AUG-223 detail.evidence[].run_id=auger-dogfood-2026-12-02-16-14-05 resolves to no verdict file', 'FAILVERDICT AUG-223 ade0b42e verdict passed=false \u2014 a complete row stands on a failing verdict', 'RESULT: FAIL'. The dogfood id exists only under .coding-hermes/evidence/ (verdict_index globs .gitreins/history/*/*/verdict.json; 2026-12-02 history holds only 8-hex dirs), and the ONLY two AUG-223 verdicts in history (ade0b42e, ee19bbd3) both read passed=false \u2014 grep -rl 'AUG-223' .gitreins/history/*/*/verdict.json found exactly those two, no passing one. The HEAD board audited standalone prints 'RESULT: OK', proving this closure introduced the defect.",
+                "rubric_band": "fail",
+                "status": "FAIL",
+                "derived": true
+              },
+              {
+                "criterion": "The repo's gate battery is green at the closure point: flipping the AUG-223 board row to complete must not leave any gate-named test red",
+                "detail": "tests/test_board_evidence_audit.py is named in the gate arm (tests/gate.sh:273) and its test_no_complete_row_carries_a_fabricated_label reads the WORKTREE board, so the gate fails the moment this closure flips AUG-223 to complete with the unresolvable dogfood binding. Prior tier-1 gate run: exit_code 1, '1 failed, 1007 passed, 4 skipped in 613.87s', the one failure being exactly this test with offenders [('AUG-223', 'auger-dogfood-2026-12-02-16-14-05')]. Reproduced fresh: `pytest tests/test_board_evidence_audit.py` -> '1 failed, 18 passed'; `git show HEAD:.coding-hermes/board/tasks.jsonl` audited via scripts/audit_board_evidence.py -> 'RESULT: OK', so the red is new with this closure, not inherited.",
+                "rubric_band": "fail",
+                "status": "NOT_VERIFIABLE",
+                "derived": true
+              }
+            ],
+            "summary": "The AUG-223 code and tests genuinely land \u2014 all six focused tests pass fresh with the four named pins, the gate arm names the file, and ruff is green \u2014 but the task's own board closure cites its FAILED judge verdict plus an unresolvable dogfood label, which turns the repo's evidence-audit test (and therefore the gate) red at the closure point, so the task cannot stand as complete.",
+            "provenance": {
+              "model": "glm-5.3-flash",
+              "base_url_source": "GITREINS_LLM_BASE_URL",
+              "api_key_source": "GITREINS_LLM_API_KEY"
+            },
+            "context_stats": {
+              "diff_source": "working-tree",
+              "diff_bytes": 1075,
+              "total_context_bytes": 79851,
+              "prompt_bytes": 20324
+            },
+            "not_reviewed": {
+              "reason": "Focused verification: read every changed file for this task (auger.py start path, tests/test_start_project_ids.py, tests/gate.sh arm, board/tasks.jsonl + events.jsonl diffs, .gitreins/tasks.yaml diff, history verdict artifacts), ran the focused suite fresh, ran both ruff arms, and reproduced the single failing gate test fresh; the full ~1008-test gate battery was not re-run end-to-end by this review (613s prior-stage run stands as that evidence)",
+              "areas": [
+                "the remaining 1007 gate tests beyond the focused reproductions (covered by the prior-stage 613.87s run, 1 failed / 1007 passed)",
+                "tests/smoke.sh live DuckBrain arm (not run in this review)"
+              ]
+            },
+            "standards_findings": [],
+            "standards_lens": {
+              "ran": true,
+              "files": [
+                "CONTRIBUTING.md"
+              ]
+            }
+          }
+        }
+      ],
+      "model": "glm-5.3-flash",
+      "base_url_source": "GITREINS_LLM_BASE_URL",
+      "api_key_source": "GITREINS_LLM_API_KEY",
+      "context_stats": {
+        "diff_source": "working-tree",
+        "diff_bytes": 1075,
+        "total_context_bytes": 79851,
+        "prompt_bytes": 20324
+      },
+      "tool_calls": [
+        {
+          "tool": "get_task_item",
+          "command": "get_task_item {\"id\": \"AUG-223\"}",
+          "exit_code": 0,
+          "output_sha": "0e6fc998a4efe304e0e406af6a5fc015f54e7381c72c1c15916ecd8823f00785"
+        },
+        {
+          "tool": "read_file",
+          "command": "read_file {\"path\": \"tests/test_start_project_ids.py\"}",
+          "exit_code": 0,
+          "output_sha": "cdc055f299438a9eec0f3d495b60266a476e225d42ffcf6c396dabc542afcff0"
+        },
+        {
+          "tool": "run_command",
+          "command": "ls tests/ && ls .gitreins/ 2>/dev/null | head -20",
+          "exit_code": 0,
+          "output_sha": "9af7161e8ab30f5a0494da55a5c2cf3a91b23491ba2dc07508ffb245c8e587f1"
+        },
+        {
+          "tool": "search_pattern",
+          "command": "search_pattern {\"file_glob\": \"*.py\", \"regex\": \"_insert_project_row|refused: project id\"}",
+          "exit_code": 0,
+          "output_sha": "0db426fae206969242ccb86f78816f26f8920c73c54d55c6e724cbc02d6cff5e"
+        },
+        {
+          "tool": "run_command",
+          "command": "grep -n \"pytest\" tests/gate.sh | head -40",
+          "exit_code": 0,
+          "output_sha": "3702f86b00bc593a9422550de78a889957ceb6c16c6156b5128b33022626788e"
+        },
+        {
+          "tool": "read_file",
+          "command": "read_file {\"limit\": 140, \"offset\": 4820, \"path\": \"auger.py\"}",
+          "exit_code": 0,
+          "output_sha": "68e6043a216d450fc31b50af27c164ed7539c65f54acd7cdb6b114a1e59f7cfc"
+        },
+        {
+          "tool": "run_command",
+          "command": "grep -n \"test_start_project_ids\" tests/gate.sh; echo \"---rc=$?\"; grep -rn \"test_start_project_ids\" --include=\"*.sh\" tests/ scripts/ 2>/dev/null",
+          "exit_code": 0,
+          "output_sha": "b22f5584e9867fc2a763a285775c01c923378406ab0729bc0b90086b9d843552"
+        },
+        {
+          "tool": "run_command",
+          "command": "cat .gitreins/config.yaml 2>/dev/null | head -40; echo \"=== conftest helpers ===\"; grep -n \"def run_cli\\|def run_cli_exit\\|REPO_ROOT\" tests/conftest.py | head",
+          "exit_code": 0,
+          "output_sha": "866a07eff2376c432fdc554dd42ae69383aca325e11ca9075b6de94830d43a08"
+        },
+        {
+          "tool": "run_command",
+          "command": "cd /home/kara/auger 2>/dev/null || cd $(git rev-parse --show-toplevel 2>/dev/null) 2>/dev/null; pwd; env DUCKBRAIN_URL=http://127.0.0.1:3000 .venv/bin/python -m pytest -p no:cacheprovider -q tests/test_start_project_ids.py -v 2>&1 | tail -25; echo \"EXIT=$?\"",
+          "exit_code": 0,
+          "output_sha": "3d4ddcc7e0ef77f1b674f31a66e9f4ddc82a14e5970e47a53591f3a9178d6909"
+        },
+        {
+          "tool": "run_command",
+          "command": "git status --short | head -20; echo \"=== last commits ===\"; git log --oneline -5",
+          "exit_code": 0,
+          "output_sha": "7448e71996a6edc2d8758c8500847161bc6ca3ba9959dd905f91a9369fe6e6e0"
+        },
+        {
+          "tool": "run_command",
+          "command": ".venv/bin/ruff check auger.py tests/test_start_project_ids.py; echo \"ruff check EXIT=$?\"; .venv/bin/ruff format --check auger.py tests/test_start_project_ids.py; echo \"ruff format EXIT=$?\"",
+          "exit_code": 0,
+          "output_sha": "cc6d8a54b9292e110049a46e0dcd7655df027b7bddfd510cebb749e0e3b0a35a"
+        },
+        {
+          "tool": "run_command",
+          "command": "git show --stat d53b4a0; echo \"=====\"; git show --stat c06e2c5 | head -40",
+          "exit_code": 0,
+          "output_sha": "92a605ab92f215218df78420499cdaa5834530aabdb72a279ce12ec6dc3de394"
+        },
+        {
+          "tool": "run_command",
+          "command": "grep -n \"ruff\" tests/gate.sh | head -10; which ruff uvx pipx 2>/dev/null; grep -rn \"ruff\" tests/gate.sh | grep -v \"^.*#\" | head -5",
+          "exit_code": 0,
+          "output_sha": "943cfa3b77b90117b9b05a5df60f1494ba3b2c031dab79285b87e6216aea6f9f"
+        },
+        {
+          "tool": "run_command",
+          "command": "ruff --version; ruff check auger.py; echo \"check auger EXIT=$?\"; ruff format --check auger.py tests/test_start_project_ids.py; echo \"format EXIT=$?\"; ruff check tests/test_start_project_ids.py tests/gate.sh 2>/dev/null; echo \"check tests EXIT=$?\"",
+          "exit_code": 0,
+          "output_sha": "621f1ffc1befa6447db15b5f4359c550c256d6c7ddc436a7ab0008381e6bc2ad"
+        },
+        {
+          "tool": "run_command",
+          "command": "ruff check tests/test_start_project_ids.py; echo \"check test EXIT=$?\"; git show --stat c06e2c5 | tail -25",
+          "exit_code": 0,
+          "output_sha": "98b478a411fac55a3743528b18e3447fddf6dd54b2f84bccf5c57009c39ab8e1"
+        },
+        {
+          "tool": "run_command",
+          "command": "git show c06e2c5 -- tests/gate.sh | head -30",
+          "exit_code": 0,
+          "output_sha": "6adf9064c98c636fc9f1ef052a294246f39d09451f9a036dd2b47ad4710313eb"
+        },
+        {
+          "tool": "run_command",
+          "command": "env DUCKBRAIN_URL=http://127.0.0.1:3000 .venv/bin/python -m pytest -p no:cacheprovider -q tests/test_board_evidence_audit.py::test_no_complete_row_carries_a_fabricated_label 2>&1 | tail -30",
+          "exit_code": 0,
+          "output_sha": "0e37520ba962af77d6a5992aba9f87b1e56b7a2d7411764ce39a62e7b3ee4f39"
+        },
+        {
+          "tool": "read_file",
+          "command": "read_file {\"limit\": 70, \"offset\": 590, \"path\": \"tests/test_board_evidence_audit.py\"}",
+          "exit_code": 0,
+          "output_sha": "efd075b07b9a0ba9763132f70109f76b77e3b224fa319c15d91f19da2b69932d"
+        },
+        {
+          "tool": "run_command",
+          "command": "grep -n \"AUG-223\" .coding-hermes/board/tasks.jsonl | head -3",
+          "exit_code": 0,
+          "output_sha": "151f1ff630c03df247fd98936addf431ef96462b9ed0a382461c419dbc7f7ced"
+        },
+        {
+          "tool": "read_file",
+          "command": "read_file {\"limit\": 60, \"offset\": 1, \"path\": \"tests/test_board_evidence_audit.py\"}",
+          "exit_code": 0,
+          "output_sha": "28567a0e504407c26cbb50deffe355a00a72c0efaa956a3fec6ec90cdfe502a7"
+        },
+        {
+          "tool": "run_command",
+          "command": "git diff .coding-hermes/board/tasks.jsonl | grep -o '\"id\": \"AUG-223\"[^}]*' | head -c 600; echo; git diff .coding-hermes/board/tasks.jsonl | head -5",
+          "exit_code": 0,
+          "output_sha": "84f15c0b435c9a05afe684e53b8b5f54331845f3cb10a3b986753e05f0e577dc"
+        },
+        {
+          "tool": "run_command",
+          "command": "git diff .coding-hermes/board/tasks.jsonl | grep '^[-+]' | grep -v '^[-+][-+]' | cut -c1-700",
+          "exit_code": 0,
+          "output_sha": "9b6fd61758857c4347bf559b9034487e06183711b756a5a216e3b348108c7cc1"
+        },
+        {
+          "tool": "run_command",
+          "command": "grep -n \"def verdict_index\" -A 25 tests/test_board_evidence_audit.py; ls .gitreins/history/2026-12-07/ 2>/dev/null; ls .gitreins/history/2026-12-02/ 2>/dev/null | head; ls .coding-hermes/evidence/ 2>/dev/null | grep -i dogfood | head -5",
+          "exit_code": 0,
+          "output_sha": "4136c558644b922e7d491f7f773f210b5bbd1e96a9be50e8ea30e5e13afb6f23"
+        },
+        {
+          "tool": "run_command",
+          "command": "git show HEAD:.coding-hermes/board/tasks.jsonl > /tmp/board_head.jsonl && .venv/bin/python scripts/audit_board_evidence.py --board /tmp/board_head.jsonl 2>&1 | tail -5; echo \"HEAD-board audit EXIT=$?\"; .venv/bin/python scripts/audit_board_evidence.py --board .coding-hermes/board/tasks.jsonl 2>&1 | tail -5; echo \"WORKTREE-board audit EXIT=$?\"",
+          "exit_code": 0,
+          "output_sha": "0d78f649653481c9f2809e4182a8f005dc7cd85418d2379df6cf48ba85b963a9"
+        },
+        {
+          "tool": "run_command",
+          "command": "cat .gitreins/history/2026-12-07/ade0b42e/verdict.json 2>/dev/null | head -30; echo \"====\"; ls .gitreins/history/2026-12-07/ade0b42e/",
+          "exit_code": 0,
+          "output_sha": "5deda00bf3e1e89fbaba82cebf2a0077ca526e25bf68739158317ec968454305"
+        },
+        {
+          "tool": "run_command",
+          "command": "mkdir -p /tmp/headrepo/.coding-hermes/board && git show HEAD:.coding-hermes/board/tasks.jsonl > /tmp/headrepo/.coding-hermes/board/tasks.jsonl && ln -sfn /home/kara/auger/.gitreins /tmp/headrepo/.gitreins && .venv/bin/python scripts/audit_board_evidence.py --board /tmp/headrepo/.coding-hermes/board/tasks.jsonl 2>&1 | tail -6; echo \"HEAD-board audit EXIT=$?\"",
+          "exit_code": 0,
+          "output_sha": "f1742953c89881aec32b67aa9c4819f031cfe9ba43145af8a62481a59071c3ab"
+        },
+        {
+          "tool": "run_command",
+          "command": "for d in ee19bbd3 fd05e66c 8dc26927; do echo \"== $d ==\"; grep -o '\"task_id\": \"[^\"]*\"' .gitreins/history/2026-12-07/$d/verdict.json 2>/dev/null | head -1; grep -o '\"passed\": [a-z]*' .gitreins/history/2026-12-07/$d/verdict.json 2>/dev/null | head -1; done",
+          "exit_code": 0,
+          "output_sha": "303ee964c077aa1accbbbaea8a72cfdaf44c33214306b5ad50202aede7922d63"
+        },
+        {
+          "tool": "sandbox_write",
+          "command": "sandbox_write {\"content\": \"PASS: fresh run `env DUCKBRAIN_URL=http://127.0.0.1:3000 .venv/bin/python -m pytest -p no:cacheprovider -q tests/test_start_project_ids.py -v` -> exit 0, \\\"6 passed in 0.03s\\\". Pins: (1) test_project_row_mint_suffixes_once_on_duplicate_key asserts calls==[base, base-1] and result id suffixed (test lines 41-48); (2) test_project_row_mint_refuses_non_duplicate_failures raises SystemExit match \\\"namespace write lock held by pid 7\\\" (503 stays loud); (3) test_start_refuses_an_existing_explicit_id asserts typed refusal \\\"refused: project id 'P-FIXED' already exists\\\" and asserts \\\"Duplicate primary key\\\"/\\\"DUPLICATE_KEY\\\" ABSENT, insert_calls==[] (raw substrate body never emitted); (4) test_start_survives_two_mints_in_one_second pins two minted starts under a fixed clock -> ids_seen==[base, base-1]. Implementation: auger.py:4843-4875 (_insert_project_row DUPLICATE_KEY-only retry, -N suffix, bound 16), auger.py:4888-4893 (typed explicit-id pre-check refusal), auger.py:4911 (allow_suffix=not bool(a.id) \\u2014 TOCTOU never remints), auger.py:4859-4864 (race refusal typed).\", \"key\": \"verified_0\"}",
+          "exit_code": 0,
+          "output_sha": "41ac11b18183ddd84a3be788b391e41bace2d602e191408199ecd886ebbbb82a"
+        },
+        {
+          "tool": "run_command",
+          "command": "grep -n '\"--id\"' auger.py | head -8; grep -n \"add_parser(\\\"start\\\"\\|add_parser('start'\" auger.py",
+          "exit_code": 0,
+          "output_sha": "8614f01393b5fd3e69c248e3d4c0e0b8fe5a32d82f15912b67739aa9c3040ccc"
+        },
+        {
+          "tool": "run_command",
+          "command": "env DUCKBRAIN_URL=http://127.0.0.1:3000 .venv/bin/python -m pytest -p no:cacheprovider -q tests/test_board_evidence_audit.py 2>&1 | tail -6",
+          "exit_code": 0,
+          "output_sha": "b0cb642a5c4dd13860b56fefff3406f1e79686d23c70c67dff3b73cf776b15b4"
+        },
+        {
+          "tool": "run_command",
+          "command": "grep -n \"run_id\" .gitreins/history/2026-12-07/ade0b42e/proofs.json 2>/dev/null | head -5; grep -rn '\"run_id\":\"none:' .coding-hermes/board/tasks.jsonl | head -3; grep -c 'none:' .coding-hermes/board/tasks.jsonl",
+          "exit_code": 0,
+          "output_sha": "f77c260c5bad3166e6cdeb9d4a78ab1b6902f6df234c16fc85cff6928d07eec4"
+        },
+        {
+          "tool": "sandbox_write",
+          "command": "sandbox_write {\"content\": \"PASS on the two stated sub-checks: (a) tests/gate.sh:273 names tests/test_start_project_ids.py as the second file of the run_pytest_arm pytest invocation (grep hit; also asserted by test_gate_arm_names_start_project_ids which passes). (b) ruff on the touched files \\u2014 touched files per the AUG-223 commits (c06e2c5, d53b4a0) are auger.py, tests/test_start_project_ids.py (+ tests/gate.sh 2-line arm edit, not lintable): `ruff check auger.py tests/test_start_project_ids.py` (ruff 0.15.22, the pinned version) -> \\\"All checks passed!\\\" EXIT=0; `ruff format --check auger.py tests/test_start_project_ids.py` -> \\\"2 files already formatted\\\" EXIT=0. No formatting/lint failure present.\", \"key\": \"verified_1\"}",
+          "exit_code": 0,
+          "output_sha": "2267fbce3368dd4443e7894ad64badeff50d90098cb1b262c276e6e2cc882044"
+        },
+        {
+          "tool": "sandbox_write",
+          "command": "sandbox_write {\"content\": \"derived_0: \\\"The AUG-223 closure's board evidence is machine-resolvable: the complete board row binds only run ids that resolve to .gitreins/history verdict artifacts of its own task that read passed=true (or none:-prefixed absences) \\u2014 the repo's own A12 invariant enforced by tests/test_board_evidence_audit.py and scripts/audit_board_evidence.py.\\\"\\nverified_derived_0: \\\"FAIL: worktree .coding-hermes/board/tasks.jsonl AUG-223 row (status complete) carries detail.evidence[].run_id=auger-dogfood-2026-12-02-16-14-05, which resolves to no verdict file (verdict_index globs .gitreins/history/*/*/verdict.json; 2026-12-02 history holds only 8-hex run dirs; the dogfood id exists only under .coding-hermes/evidence/), and binds ade0b42e whose verdict.json reads task_id AUG-223, passed=false. Command evidence: `.venv/bin/python scripts/audit_board_evidence.py --board .coding-hermes/board/tasks.jsonl` prints 'LABEL AUG-223 detail.evidence[].run_id=auger-dogfood-2026-12-02-16-14-05 resolves to no verdict file', 'FAILVERDICT AUG-223 ade0b42e verdict passed=false \\u2014 a complete row stands on a failing verdict', 'RESULT: FAIL'. HEAD board audits OK, so this defect is introduced by this task's closure.\\\"\", \"key\": \"derived_0\"}",
+          "exit_code": 0,
+          "output_sha": "4e93cf1718021d436d1f0f8df8284f928df0dc0505d97b59b68d6bc3fc75b8cc"
+        },
+        {
+          "tool": "sandbox_write",
+          "command": "sandbox_write {\"content\": \"derived_1: \\\"The repo's gate battery is green at the closure point: flipping the AUG-223 board row to complete must not leave any gate-named test red (CONTRIBUTING.md: 'Run the substrate-free pre-PR gate: bash tests/gate.sh').\\\"\\nverified_derived_1: \\\"FAIL: tier-1 gate run in prior stage ended exit_code 1 ('1 failed, 1007 passed, 4 skipped in 613.87s'), the one failure being tests/test_board_evidence_audit.py::test_no_complete_row_carries_a_fabricated_label \\u2014 which reads the WORKTREE board and fails with offenders [('AUG-223', 'auger-dogfood-2026-12-02-16-14-05')] the moment this task's closure flips the row to complete. Reproduced fresh: `pytest tests/test_board_evidence_audit.py` -> '1 failed, 18 passed'; `git show HEAD:.coding-hermes/board/tasks.jsonl` audited standalone -> 'RESULT: OK', proving the failure is new with this closure. tests/test_board_evidence_audit.py is named in the gate arm (tests/gate.sh:273), so the gate cannot pass with this closure state.\\\"\", \"key\": \"derived_1\"}",
+          "exit_code": 0,
+          "output_sha": "7d976f3128fd0d3af8e95e42e96da79181e1b9e7393807194f3556c67f4c7d81"
+        },
+        {
+          "tool": "run_command",
+          "command": "grep -rl \"AUG-223\" .gitreins/history/*/*/verdict.json 2>/dev/null; echo \"=== events diff ===\"; git diff .coding-hermes/board/events.jsonl | grep '^[-+]' | grep -v '^[-+][-+]' | head -c 800",
+          "exit_code": 0,
+          "output_sha": "77f2bd2ef6a2571e8f75de971934680a39f55190bc039184daae4fc955f499e6"
+        }
+      ]
+    },
+    "fix_verification": {
+      "id": "fix_verification",
+      "passed": true,
+      "any_failed": false,
+      "summary": "fix_verification: 4 finding(s) verified\n  \u2717 tier2:item_0 [unclassified] not_fixed: flagged line content could not be resolved to verify tests/test_start_project_ids.py; reported unhandled (fail-closed)\n  \u2717 tier2:item_1 [unclassified] not_fixed: flagged line content could not be resolved to verify tests/gate.sh; reported unhandled (fail-closed)\n  \u2717 tier2:item_2 [unclassified] not_fixed: flagged line content could not be resolved to verify tests/test_board_evidence_audit.py; reported unhandled (fail-closed)\n  \u2717 tier2:item_3 [unclassified] not_fixed: flagged line content could not be resolved to verify tests/test_board_evidence_audit.py; reported unhandled (fail-closed)\n  \u26a0 verdict capped at needs_review by 4 unhandled finding(s)",
+      "steps": [
+        {
+          "id": "fix_verification",
+          "type": "fix_verification",
+          "passed": true,
+          "output": "fix_verification: 4 finding(s) verified\n  \u2717 tier2:item_0 [unclassified] not_fixed: flagged line content could not be resolved to verify tests/test_start_project_ids.py; reported unhandled (fail-closed)\n  \u2717 tier2:item_1 [unclassified] not_fixed: flagged line content could not be resolved to verify tests/gate.sh; reported unhandled (fail-closed)\n  \u2717 tier2:item_2 [unclassified] not_fixed: flagged line content could not be resolved to verify tests/test_board_evidence_audit.py; reported unhandled (fail-closed)\n  \u2717 tier2:item_3 [unclassified] not_fixed: flagged line content could not be resolved to verify tests/test_board_evidence_audit.py; reported unhandled (fail-closed)\n  \u26a0 verdict capped at needs_review by 4 unhandled finding(s)",
+          "error": "",
+          "data": {
+            "dispositions": [
+              {
+                "finding_id": "tier2:item_0",
+                "severity": "",
+                "disposition": "not_fixed",
+                "evidence": "flagged line content could not be resolved to verify tests/test_start_project_ids.py; reported unhandled (fail-closed)",
+                "path": "tests/test_start_project_ids.py",
+                "line": null
+              },
+              {
+                "finding_id": "tier2:item_1",
+                "severity": "",
+                "disposition": "not_fixed",
+                "evidence": "flagged line content could not be resolved to verify tests/gate.sh; reported unhandled (fail-closed)",
+                "path": "tests/gate.sh",
+                "line": null
+              },
+              {
+                "finding_id": "tier2:item_2",
+                "severity": "",
+                "disposition": "not_fixed",
+                "evidence": "flagged line content could not be resolved to verify tests/test_board_evidence_audit.py; reported unhandled (fail-closed)",
+                "path": "tests/test_board_evidence_audit.py",
+                "line": null
+              },
+              {
+                "finding_id": "tier2:item_3",
+                "severity": "",
+                "disposition": "not_fixed",
+                "evidence": "flagged line content could not be resolved to verify tests/test_board_evidence_audit.py; reported unhandled (fail-closed)",
+                "path": "tests/test_board_evidence_audit.py",
+                "line": null
+              }
+            ],
+            "counts": {
+              "not_fixed": 4
+            },
+            "verdict_cap": "needs_review",
+            "capped_findings": [
+              "tier2:item_0",
+              "tier2:item_1",
+              "tier2:item_2",
+              "tier2:item_3"
+            ]
+          }
+        }
+      ],
+      "dispositions": [
+        {
+          "finding_id": "tier2:item_0",
+          "severity": "",
+          "disposition": "not_fixed",
+          "evidence": "flagged line content could not be resolved to verify tests/test_start_project_ids.py; reported unhandled (fail-closed)",
+          "path": "tests/test_start_project_ids.py",
+          "line": null
+        },
+        {
+          "finding_id": "tier2:item_1",
+          "severity": "",
+          "disposition": "not_fixed",
+          "evidence": "flagged line content could not be resolved to verify tests/gate.sh; reported unhandled (fail-closed)",
+          "path": "tests/gate.sh",
+          "line": null
+        },
+        {
+          "finding_id": "tier2:item_2",
+          "severity": "",
+          "disposition": "not_fixed",
+          "evidence": "flagged line content could not be resolved to verify tests/test_board_evidence_audit.py; reported unhandled (fail-closed)",
+          "path": "tests/test_board_evidence_audit.py",
+          "line": null
+        },
+        {
+          "finding_id": "tier2:item_3",
+          "severity": "",
+          "disposition": "not_fixed",
+          "evidence": "flagged line content could not be resolved to verify tests/test_board_evidence_audit.py; reported unhandled (fail-closed)",
+          "path": "tests/test_board_evidence_audit.py",
+          "line": null
+        }
+      ],
+      "verdict_cap": "needs_review"
+    }
+  },
+  "context_stats": {
+    "diff_source": "working-tree",
+    "diff_bytes": 1075,
+    "total_context_bytes": 79851,
+    "prompt_bytes": 20324
+  },
+  "review": {
+    "reviewer_email": "totalwindupflightsystems@gmail.com",
+    "reviewer_name": "totalwindupflightsystems",
+    "commit_author_email": "totalwindupflightsystems@gmail.com",
+    "commit_author_name": "totalwindupflightsystems",
+    "self_review": true,
+    "findings": [
+      {
+        "severity": "low",
+        "file": "specs/.auger/judge-packets/AUG-201-PLAN-AUG-201-APPROVAL.json",
+        "line": 166,
+        "detection": "populated metadata field `worker_summary` is overwritten with null, discarding its recorded content",
+        "detail": "the closeout summary citing packet parity ef94f29b==brief==packet, plan 5a153f7f==ledger, and the aug202-judged worktree is replaced by null with no replacement provenance recorded",
+        "category": "unknown",
+        "fingerprint": "8082745277e76072ea794ffe80711159d363f223e81c7e5368d6e70c4bda842e",
+        "state": "ACTIVE",
+        "echo": "[low][unknown] specs/.auger/judge-packets/AUG-201-PLAN-AUG-201-APPROVAL.json:166 \u2014 populated metadata field `worker_summary` is overwritten with null, discarding its recorded content\nthe closeout summary citing packet parity ef94f29b==brief==packet, plan 5a153f7f==ledger, and the aug202-judged worktree is replaced by null with no replacement provenance recorded"
+      }
+    ],
+    "summary": "",
+    "error": "unparseable reviewer reply: no parseable JSON object in reply: ''",
+    "raw_reply": "",
+    "retry": {
+      "count": 1,
+      "raw_reply": "",
+      "reduced_input": true,
+      "input": "reduced"
+    },
+    "review_state": {
+      "emitted": [
+        {
+          "severity": "low",
+          "file": "specs/.auger/judge-packets/AUG-201-PLAN-AUG-201-APPROVAL.json",
+          "line": 166,
+          "detection": "populated metadata field `worker_summary` is overwritten with null, discarding its recorded content",
+          "detail": "the closeout summary citing packet parity ef94f29b==brief==packet, plan 5a153f7f==ledger, and the aug202-judged worktree is replaced by null with no replacement provenance recorded",
+          "category": "unknown",
+          "fingerprint": "8082745277e76072ea794ffe80711159d363f223e81c7e5368d6e70c4bda842e",
+          "state": "ACTIVE",
+          "echo": "[low][unknown] specs/.auger/judge-packets/AUG-201-PLAN-AUG-201-APPROVAL.json:166 \u2014 populated metadata field `worker_summary` is overwritten with null, discarding its recorded content\nthe closeout summary citing packet parity ef94f29b==brief==packet, plan 5a153f7f==ledger, and the aug202-judged worktree is replaced by null with no replacement provenance recorded"
+        }
+      ],
+      "carried": [
+        "8082745277e76072ea794ffe80711159d363f223e81c7e5368d6e70c4bda842e"
+      ],
+      "summary": {
+        "new": 0,
+        "carried": 1,
+        "resolved": 16
+      }
+    }
+  },
+  "second_opinion": {
+    "ran": true,
+    "verdict": "fail",
+    "summary": "The evidence section is empty: there is no fresh run of tests/test_start_project_ids.py, no output showing the four required tests (409 retry with -N suffix, loud non-duplicate failure, typed explicit-id refusal, two starts in one second), and no confirmation that an explicit duplicate avoids a raw substrate body. Likewise, no gate.sh content shows the file named in the pytest arm, and no ruff for",
+    "model": "glm-5.3-flash"
+  },
+  "tier1": {
+    "passed": false,
+    "any_failed": true,
+    "summary": "  \u2713 lint: scanners: nice=nice -n 10\n  \u2713 secrets: secrets: scanners=gitleaks+builtin cross-check\n  \u2717 tests: scanners: nice=nice -n 10",
+    "source": "pipeline",
+    "lanes": {},
+    "total_wall_seconds": 0.0
+  },
+  "review_scope": "repo-read",
+  "criterion_source": "task+derived",
+  "summary": "Stage tier1: FAIL\n    \u2713 lint: scanners: nice=nice -n 10\n  \u2713 secrets: secrets: scanners=gitleaks+builtin cross-check\n  \u2717 tests: scanners: nice=nice -n 10\n\nStage tier2: FAIL\n  INCOMPLETE\n  \u2014 PROOF: a fresh run tests/test_start_project_ids.py all pass; the first test proves a duplicate-key 409 mint is retried with a -N suffix and the second proves a non-duplicate failure stays loud; the third pins the typed explicit-id refusal and the fourth pins two starts inside one wall-clock second. FAILIF: any test fails, or an explicit duplicate id emits a raw substrate body. [band: pass]: Fresh run: `env DUCKBRAIN_URL=http://127.0.0.1:3000 .venv/bin/python -m pytest -p no:cacheprovider -q tests/test_start_project_ids.py -v` -> exit 0, '6 passed in 0.03s'. All four named pins exist and pass (the file leads with a gate-arm meta-test, then the pins): test_project_row_mint_suffixes_once_on_duplicate_key asserts calls==['P-20261202165020','P-20261202165020-1'] and the returned row id is suffixed (test lines 41-48); test_project_row_mint_refuses_non_duplicate_failures asserts SystemExit match 'namespace write lock held by pid 7' (non-duplicate stays loud); test_start_refuses_an_existing_explicit_id asserts 'refused: project id \\'P-FIXED\\' already exists', asserts 'Duplicate primary key' and 'DUPLICATE_KEY' ABSENT from output and insert_calls==[] \u2014 no raw substrate body (lines 88-97); test_start_survives_two_mints_in_one_second pins two minted starts under a fixed clock -> ids_seen==['P-20261207170000','P-20261207170000-1']. Implementation is real and wired: auger.py:4843-4875 (_insert_project_row: DUPLICATE_KEY-only retry, -N suffix, bounded at 16), auger.py:4888-4893 (explicit-id pre-check typed refusal naming the existing project), auger.py:4911 (allow_suffix=not bool(a.id) so the race window refuses typed, per auger.py:4859-4864), argparse '--id' on the start parser at auger.py:14979-14981.\n  \u2014 PROOF: tests/gate.sh names tests/test_start_project_ids.py in its pytest arm and ruff format/check are green on the touched files. FAILIF: the arm drops the file, or a formatting/lint failure is present. [band: pass]: tests/gate.sh:273 \u2014 run_pytest_arm invokes `-m pytest tests/test_auger.py tests/test_start_project_ids.py ...` (grep hit; the file is the second entry; test_gate_arm_names_start_project_ids also asserts this and passes). Touched files per the AUG-223 commits (c06e2c5, d53b4a0) are auger.py, tests/test_start_project_ids.py and tests/gate.sh (shell, not ruff-lintable). ruff 0.15.22 (the repo's pinned version per gate.sh:311's error text): `ruff check auger.py tests/test_start_project_ids.py` -> 'All checks passed!' EXIT=0; `ruff format --check auger.py tests/test_start_project_ids.py` -> '2 files already formatted' EXIT=0.\n  \u2717 The AUG-223 closure's board evidence is machine-resolvable: the complete board row binds only run ids that resolve to its own task's passing verdict artifacts (or none:-typed absences) \u2014 the repo's standing A12 invariant enforced by tests/test_board_evidence_audit.py and scripts/audit_board_evidence.py [band: fail]: The worktree closure (this task's own landed diff: .coding-hermes/board/tasks.jsonl AUG-223 row flipped to complete with evidence [{'run_id':'auger-dogfood-2026-12-02-16-14-05'},{'run_id':'ade0b42e'}]; events.jsonl id 840 'evidence_run_id ade0b42e') binds an unresolvable label AND its own failed verdict. Command evidence: `.venv/bin/python scripts/audit_board_evidence.py --board .coding-hermes/board/tasks.jsonl` prints 'LABEL AUG-223 detail.evidence[].run_id=auger-dogfood-2026-12-02-16-14-05 resolves to no verdict file', 'FAILVERDICT AUG-223 ade0b42e verdict passed=false \u2014 a complete row stands on a failing verdict', 'RESULT: FAIL'. The dogfood id exists only under .coding-hermes/evidence/ (verdict_index globs .gitreins/history/*/*/verdict.json; 2026-12-02 history holds only 8-hex dirs), and the ONLY two AUG-223 verdicts in history (ade0b42e, ee19bbd3) both read passed=false \u2014 grep -rl 'AUG-223' .gitreins/history/*/*/verdict.json found exactly those two, no passing one. The HEAD board audited standalone prints 'RESULT: OK', proving this closure introduced the defect.\n  \u2014 The repo's gate battery is green at the closure point: flipping the AUG-223 board row to complete must not leave any gate-named test red [band: fail]: tests/test_board_evidence_audit.py is named in the gate arm (tests/gate.sh:273) and its test_no_complete_row_carries_a_fabricated_label reads the WORKTREE board, so the gate fails the moment this closure flips AUG-223 to complete with the unresolvable dogfood binding. Prior tier-1 gate run: exit_code 1, '1 failed, 1007 passed, 4 skipped in 613.87s', the one failure being exactly this test with offenders [('AUG-223', 'auger-dogfood-2026-12-02-16-14-05')]. Reproduced fresh: `pytest tests/test_board_evidence_audit.py` -> '1 failed, 18 passed'; `git show HEAD:.coding-hermes/board/tasks.jsonl` audited via scripts/audit_board_evidence.py -> 'RESULT: OK', so the red is new with this closure, not inherited.\n  \u2717 Coverage FAILED \u2014 not verifiable \u2014 needs human review: PROOF: a fresh run tests/test_start_project_ids.py all pass; the first test proves a duplicate-key 409 mint is retried with a -N suffix and the second proves a non-duplicate failure stays loud; the third pins the typed explicit-id refusal and the fourth pins two starts inside one wall-clock second. FAILIF: any test fails, or an explicit duplicate id emits a raw substrate body.; PROOF: tests/gate.sh names tests/test_start_project_ids.py in its pytest arm and ruff format/check are green on the touched files. FAILIF: the arm drops the file, or a formatting/lint failure is present.\nThe AUG-223 code and tests genuinely land \u2014 all six focused tests pass fresh with the four named pins, the gate arm names the file, and ruff is green \u2014 but the task's own board closure cites its FAILED judge verdict plus an unresolvable dogfood label, which turns the repo's evidence-audit test (and therefore the gate) red at the closure point, so the task cannot stand as complete.\n\nStage fix_verification: PASS\n  fix_verification: 4 finding(s) verified\n  \u2717 tier2:item_0 [unclassified] not_fixed: flagged line content could not be resolved to verify tests/test_start_project_ids.py; reported unhandled (fail-closed)\n  \u2717 tier2:item_1 [unclassified] not_fixed: flagged line content could not be resolved to verify tests/gate.sh; reported unhandled (fail-closed)\n  \u2717 tier2:item_2 [unclassified] not_fixed: flagged line content could not be resolved to verify tests/test_board_evidence_audit.py; reported unhandled (fail-closed)\n  \u2717 tier2:item_3 [unclassified] not_fixed: flagged line content could not be resolved to verify tests/test_board_evidence_audit.py; reported unhandled (fail-closed)\n  \u26a0 verdict capped at needs_review by 4 unhandled finding(s)\n\nReview scope: repo-read (whole worktree; criteria source: task+derived)\n\nOverall: FAIL \u2717",
+  "review_quality": {
+    "finding_categories": {
+      "other": 1
+    },
+    "findings": 1,
+    "finding_rate": 1.0
+  },
+  "evaluated_at": "2026-12-07T17:42:21.775962",
+  "version": "0.23.0",
+  "supersedes": null,
+  "superseded_by": null,
+  "evidence": {
+    "collected_at": "2026-12-07T17:42:21.821464+00:00",
+    "items": [
+      {
+        "name": "patch",
+        "label": "Stamped commit patch (stamped commit only \u2014 not necessarily the full task fix)",
+        "file": "commit.patch",
+        "bytes": 8442,
+        "truncated": false,
+        "source": "git show d53b4a0444c6"
+      },
+      {
+        "name": "worktree",
+        "label": "Working-tree diff (graded)",
+        "file": "worktree.patch",
+        "bytes": 36325,
+        "truncated": false,
+        "source": "git diff HEAD (working tree)"
+      }
+    ],
+    "task_id": "AUG-223"
+  },
+  "proofs": {
+    "path": "proofs.json",
+    "entries": 35,
+    "bytes": 85591
+  }
+}
