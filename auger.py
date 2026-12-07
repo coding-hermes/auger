@@ -4837,7 +4837,10 @@ def _project(ns, pid=None):
 #: table project: id=... already exists, code: DUPLICATE_KEY``); the second seed simply vanished.
 #: This insert is the ONE retry point for that mint: on a duplicate-key 409 only, re-mint under a
 #: `-N` suffix. Any other failure (lock contention, validation, transport) stays loud.
-def _insert_project_row(ns: str, row: dict) -> dict:
+#: An EXPLICIT --id is different: a duplicate there is a refusal, never a re-mint — even when the
+#: duplicate only appears between the pre-check and the insert (the concurrent-writer race the
+#: AUG-223 judge named): silently rewriting a user's explicit id to `<id>-1` loses their project.
+def _insert_project_row(ns: str, row: dict, allow_suffix: bool = True) -> dict:
     base_pid = row["id"]
     suffix = 0
     while True:
@@ -4853,6 +4856,13 @@ def _insert_project_row(ns: str, row: dict) -> dict:
                 and "Duplicate primary key" not in message
             ):
                 raise
+            if not allow_suffix:
+                raise SystemExit(
+                    f"refused: project id {base_pid!r} already exists — another start "
+                    "wrote the same explicit id between the pre-check and the insert; "
+                    f"nothing was re-minted or written under {base_pid} — "
+                    "choose a different --id"
+                )
             suffix += 1
             if suffix > 16:
                 raise SystemExit(
@@ -4898,7 +4908,7 @@ def cmd_start(a):
         "status": "open",
         "created_at": datetime.now(timezone.utc).isoformat(),
     }
-    result = _insert_project_row(ns, row)
+    result = _insert_project_row(ns, row, allow_suffix=not bool(a.id))
     # The insert result is the substrate's POST echo; use its id when present so a
     # -N collision suffix is the one the row and seed key actually carry.
     minted = None

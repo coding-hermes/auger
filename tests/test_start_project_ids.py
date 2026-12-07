@@ -97,21 +97,37 @@ def test_start_refuses_an_existing_explicit_id(monkeypatch):
 
 
 def test_start_survives_two_mints_in_one_second(monkeypatch):
-    """Two starts inside the same wall-clock second both register a distinct project."""
-    ids_seen: list[str] = []
-    attempt = {"n": 0}
+    """Two minted starts inside one wall-clock second each register a distinct project.
+
+    AC arm (AUG-223): sequential `start` calls WITHOUT --id inside one second — the
+    first insert lands, the second hits the duplicate-key 409 and the mint retries
+    under a -N suffix. The explicit-id TOCTOU refusal is pinned separately below
+    (an explicit id is NEVER re-minted; the judge named that path uncovered).
+    """
+
+    class _FixedUTC:
+        @classmethod
+        def now(cls, tz=None):
+            from datetime import datetime as real_dt, timezone
+
+            return real_dt(2026, 12, 7, 17, 0, 0, tzinfo=timezone.utc)
+
+    registered: set = set()
+    ids_seen: list = []
 
     def fake_insert(ns, table, rows):
         row = rows[0] if isinstance(rows, list) else rows
-        attempt["n"] += 1
-        if attempt["n"] % 2:
+        pid = str(row["id"])
+        if pid in registered:
             raise SystemExit(
-                "insert project failed (409): {'error': 'Duplicate primary key for table "
-                "project: id=P-1720000000 already exists', 'code': 'DUPLICATE_KEY'}"
+                "insert project failed (409): Duplicate primary key for table "
+                f"project: id={pid} already exists, code: DUPLICATE_KEY"
             )
-        ids_seen.append(str(row["id"]))
+        registered.add(pid)
+        ids_seen.append(pid)
         return {"table": table, "row": [[row]]}
 
+    monkeypatch.setattr(auger, "datetime", _FixedUTC)
     monkeypatch.setattr(auger, "select", lambda *args, **kwargs: [])
     monkeypatch.setattr(auger, "select_or_empty", lambda *args, **kwargs: [])
     monkeypatch.setattr(auger, "remember", lambda *args, **kwargs: {})
@@ -119,9 +135,43 @@ def test_start_survives_two_mints_in_one_second(monkeypatch):
     monkeypatch.setattr(auger, "embed_claim", lambda tier: "")
     monkeypatch.setattr(auger, "insert", fake_insert)
 
+    outs = []
     for n in range(2):
-        attempt["n"] = 2 * n  # every start starts from a fresh collision
-        rc, out = run_cli(["-n", "auger-unit-223", "start", "--id", f"P-1720000000{n}"])
+        rc, out = run_cli(["-n", "auger-unit-223", "start", "--name", f"proj-{n}"])
         assert rc == 0, out
-        assert f"project P-1720000000{n}-1" in out, out
-    assert ids_seen == ["P-17200000000-1", "P-17200000001-1"], ids_seen
+        outs.append(out)
+
+    base = "P-20261207170000"
+    assert ids_seen == [base, f"{base}-1"], ids_seen
+    assert f"project {base}-1" in outs[1], outs[1]
+
+
+def test_start_explicit_id_race_never_remints(monkeypatch):
+    """AUG-223 judge-named TOCTOU: the pre-check passes, a concurrent start inserts
+    the same explicit id first, and the insert then hits the duplicate-key 409.
+    An explicit id must refuse typed — never be silently re-minted as `<id>-1`."""
+    insert_calls: list = []
+
+    def fake_insert(ns_, table, rows):
+        row = rows[0] if isinstance(rows, list) else rows
+        insert_calls.append(str(row["id"]))
+        raise SystemExit(
+            "insert project failed (409): Duplicate primary key for table "
+            "project: id=P-RACE already exists, code: DUPLICATE_KEY"
+        )
+
+    monkeypatch.setattr(auger, "select", lambda *args, **kwargs: [])
+    monkeypatch.setattr(auger, "select_or_empty", lambda *args, **kwargs: [])
+    monkeypatch.setattr(auger, "insert", fake_insert)
+
+    rc, message, out = run_cli_exit(
+        ["-n", "auger-unit-223", "start", "--id", "P-RACE", "--name", "racer"]
+    )
+
+    assert rc != 0, message + out
+    text = message + out
+    assert "refused: project id 'P-RACE' already exists" in text, text
+    assert "P-RACE-1" not in text, text
+    assert "Duplicate primary key" not in text, text
+    assert "DUPLICATE_KEY" not in text, text
+    assert insert_calls == ["P-RACE"], insert_calls
