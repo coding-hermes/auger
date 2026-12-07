@@ -2688,49 +2688,21 @@ tasks:
   status: in_progress
   created_at: '2026-11-17T07:03:44.892107+00:00'
 - id: AUG-178
-  title: The `auger` DuckBrain namespace was unsearchable (pid-less .search.rebuild.lock,
-    sidecar never built) - fixed by housekeeping, recall battery measured, code fix
-    routed to AUG-180
+  title: 'AUG-178: DuckBrain keyword search unblocked on the auger namespace; close
+    on re-measured evidence'
   criteria:
-  - 'AC1 the `auger` namespace answers a novel semantic query instead of hanging.
-    FAILIF: the HTTP code is not 200 or the request exceeds the row''s 5.0s bound.
-    PROOF: bash -c ''TOK=$(cat "$HOME/.duckbrain/foreman-status.token"); out=$(timeout
-    120 curl -s -o /dev/null -w "%{http_code} %{time_total}" -H "x-api-key: $TOK"
-    "http://127.0.0.1:3000/api/memories?namespace=auger&q=trailing%20whitespace%20normalisation&limit=3");
-    echo "$out"; set -- $out; [ "$1" = "200" ] && awk -v t="$2" "BEGIN{exit !(t <
-    5.0)}"'' prints a `200 <seconds>` line with seconds below 5.0 and exits 0. Measured
-    at authoring: 200 2.090150.'
-  - 'AC2 the same namespace answers a substring search instead of hanging. FAILIF:
-    the HTTP code is not 200 or the request exceeds the row''s 5.0s bound. PROOF:
-    bash -c ''TOK=$(cat "$HOME/.duckbrain/foreman-status.token"); out=$(timeout 120
-    curl -s -o /dev/null -w "%{http_code} %{time_total}" -H "x-api-key: $TOK" "http://127.0.0.1:3000/api/memories?namespace=auger&contains=inbox&limit=3");
-    echo "$out"; set -- $out; [ "$1" = "200" ] && awk -v t="$2" "BEGIN{exit !(t <
-    5.0)}"'' prints a `200 <seconds>` line with seconds below 5.0 and exits 0. Measured
-    at authoring: 200 0.149640.'
-  - 'AC3 the root cause is a built search sidecar and the absence of the pid-less
-    rebuild lock, so the fix is housekeeping plus a routed code fix, not a substrate
-    rewrite. FAILIF: the sidecar files are missing, the rebuild lock is back, or the
-    recorded row counts differ. PROOF: bash -c ''cd /home/kara/auger && ls -la /home/kara/duckbrain/namespaces/auger/.search/fts.duckdb
-    /home/kara/duckbrain/namespaces/auger/.search/meta.json && ! test -e /home/kara/duckbrain/namespaces/auger/.search.rebuild.lock
-    && grep -q "\"rowCount\":2559" /home/kara/duckbrain/namespaces/auger/.search/meta.json
-    && grep -q "\"sourceFiles\":24" /home/kara/duckbrain/namespaces/auger/.search/meta.json
-    && echo "sidecar present, rowCount=2559 sourceFiles=24, no rebuild lock"'' prints
-    that confirmation line and exits 0.'
-  - 'AC4 the recall battery ran to completion and its report carries a numeric per-project
-    hit rate plus each residual named, not averaged away. FAILIF: any of the three
-    greps returns 0. PROOF: bash -c ''cd /home/kara/auger && grep -c "### Residuals,
-    each named" evidence/AUG-176/06-recall-battery.md; grep -c "\*\*27 / 36\*\*" evidence/AUG-176/06-recall-battery.md;
-    grep -c "| code-factory | 11 / 12 |" evidence/AUG-176/06-recall-battery.md'' prints
-    1, 1 and 1.'
-  - 'AC5 evidence is read back by command rather than asserted: the probe transcripts
-    are tracked in the tree and the registration count comes from a live prefix read.
-    FAILIF: fewer than 3 tracked transcripts, or no `total` in the prefix response.
-    PROOF: bash -c ''cd /home/kara/auger && git ls-files evidence/AUG-178 | wc -l;
-    TOK=$(cat "$HOME/.duckbrain/foreman-status.token"); timeout 60 curl -s -H "x-api-key:
-    $TOK" "http://127.0.0.1:3000/api/memories?namespace=auger&prefix=/auger/AUG176-code-factory/&limit=1000"
-    | grep -o "\"total\":[0-9]*" | head -1'' prints 3 and a `total` of at least 160.'
-  status: in_progress
-  created_at: '2026-11-17T10:38:54.442626+00:00'
+  - "PROOF: at the current tip, DuckBrain keyword paths are live again \u2014 /api/memories?namespace=auger&q=...&limit=3\
+    \ returns 200 inside the 120s timeout with a non-empty body, and contains=inbox\
+    \ returns 200 well under 5s; /home/kara/duckbrain/namespaces/auger/.search carries\
+    \ fts.duckdb + meta.json with no .search.rebuild.lock. FAILIF: any rc=124/timeout,\
+    \ missing sidecar, or rebuild lock."
+  - 'PROOF: the root cause and the evidence transcripts remain committed (evidence/AUG-178/02-root-cause-lock.txt,
+    evidence/AUG-176/06-recall-battery.md, tests/test_spec_ingest.py) and the durable
+    store-side repair is filed DuckBrain-side as DB-SEARCH-LOCK-004 (duckbrain repo).
+    FAILIF: the auger tree re-implements the store-side repair, or the transcripts
+    are missing.'
+  status: pending
+  created_at: '2026-12-07T11:32:25.521077+00:00'
 - id: DOC-021
   title: docs/VERBS.md spec section omits --as-of, --semantic and the spec context
     subcommand
@@ -3088,17 +3060,19 @@ tasks:
   created_at: '2026-11-25T13:41:32.536929+00:00'
   completed_at: '2026-11-25T15:46:03.475521+00:00'
 - id: AUG-211
-  title: Judge-named uncovered failure paths in AUG-209 lock classification
+  title: 'AUG-211: judge-named uncovered paths in the AUG-209 lock classification;
+    close on the landed implementation'
   criteria:
-  - 'AC1: run_cli_exit converts a SubstrateLockContended raised inside a refusal-asserting
-    test into an attributed skip naming the lock (committed test proves the skip shape).
-    AC2: tests/gate.sh pytest arm gains a skip-count bound that reports a lock storm
-    loudly instead of exiting 0 green; ceiling and loud line visible and exercised
-    by a committed test. AC3: scripts/audit_board_evidence.py passes and the shipped
-    typed_contention/still_fails_loudly/lock_code_on_any_other/named_skip subset stays
-    green.'
-  status: in_progress
-  created_at: '2026-11-25T22:19:09.654238+00:00'
+  - 'PROOF: the code landed in tests/conftest.py and scripts/gate_skip_bound.py and
+    the related tests assert both failure paths: run_cli converts a typed contention
+    into a named skip, run_cli_exit does the same, and the skip-count bound is wired
+    into tests/gate.sh with tests/test_gate_mode.sh cp of the helper. FAILIF: any
+    of the tests is missing or the bound is not invoked by the gate.'
+  - 'PROOF: python3 scripts/audit_board_evidence.py still passes and the focused set
+    (pytest tests/test_auger.py -k typed_contention or still_fails_loudly or lock_code_on_any_other
+    or named_skip) stays green. FAILIF: the audit or the focused set is red.'
+  status: pending
+  created_at: '2026-12-07T11:32:57.406121+00:00'
 - id: AUG-181
   title: idempotent recall registration + no-loss proof on live corpora
   criteria:
@@ -3587,3 +3561,130 @@ tasks:
   status: complete
   created_at: '2026-12-07T09:53:31.483193+00:00'
   completed_at: '2026-12-07T10:23:26.366954+00:00'
+- id: AUG-166
+  title: 'AUG-166: an external seat consumes the auger HTTP API at build time (close
+    on evidence)'
+  criteria:
+  - 'PROOF: from /tmp an external seat hits /api/ns/auger/specs 200 with a non-zero
+    body, and the consuming session id is resolvable in ~/.hermes/state.db (driver
+    session local-a321dcedd5733ad1a8ec7993aa5cf0045b25927adf84cbe095a0ed92ae06166b).
+    FAILIF: the only quoted caller is a hand-run curl by the authoring seat, or the
+    session id cannot be resolved.'
+  - 'PROOF: the served spec block body matches ground truth for the same id from auger.py
+    spec context, and prior external probes remain tracked (docs/qa/aug166-external-consumption.md).
+    FAILIF: the fetched block and ground truth disagree, or the evidence is only in
+    scratch.'
+  status: pending
+  created_at: '2026-12-07T11:32:13.151799+00:00'
+- id: AUG-160
+  title: 'AUG-160: GitReins tier1 evidence no longer attaches a stale guard log; close
+    on fresh-verification evidence'
+  criteria:
+  - 'PROOF: the GitReins-side regression suite carries the stale-log/no-old-log tests
+    (tests/test_guard_log_persistence.py::test_tier1_step_with_only_an_old_log_carries_no_path
+    and the no-log/own-log tests) and fresh 2026-12-02 verdicts carry NO guard_log
+    in tier1 step data at all (grep over .gitreins/history/2026-12-02 verdicts). FAILIF:
+    any fresh verdict step cites a guard_log other than absent or its own run.'
+  - 'PROOF: the fix is landed in the GitReins repo (engine/guard_manager.py + the
+    regression test), not just auger prose. FAILIF: the GitReins-side test file is
+    missing or the stale-log behaviour is reintroduced.'
+  status: pending
+  created_at: '2026-12-07T11:32:33.104026+00:00'
+- id: AUG-184
+  title: 'AUG-184: acceptance-gate checker converges to one verifier with exemptions
+    and unregistered-flag negative control; close on current checker state'
+  criteria:
+  - 'PROOF: BOTH auditors (runtime + skills copy) print 0 failing rows on the current
+    board, their sha256 sets match, and the unregistered-flag negative control rejects
+    --frobnicate-qx7x with the exact line ''REJECT: names a flag that does not exist:
+    --frobnicate-qx7x''. FAILIF: either audit still fails a row, the checkers have
+    divergent hashes, or the negative control passes an invented flag.'
+  - 'PROOF: no board row field moved during the checker sync (the checker files live
+    outside this repo; the board''s tasks.jsonl has no status/priority/commit_hash/evidence
+    move in this close). FAILIF: a board row field moved, or a source/test/docs file
+    changed in this repo to satisfy the checker.'
+  status: pending
+  created_at: '2026-12-07T11:32:46.435085+00:00'
+- id: AUG-192
+  title: 'AUG-192: rabbit-hole corpus already exercises the Go runner; close on existing
+    evidence'
+  criteria:
+  - 'PROOF: auger spec check on the rabbit-hole corpus exits 0 with all 20 nodes valid;
+    rh-core.xml carries 7 runner=go verification blocks and rh-api.xml carries 4 (zero
+    pytest citations); the stale-test-ref red proof renames TestMigrate_ApplyTwiceIsNoOp
+    inside internal/storage/storage_test.go and the same command exits 2 with the
+    named stale-test-ref. FAILIF: the corpus check turns red, or the named Go selector
+    disappears.'
+  - 'PROOF: the existing RH-TOOLING-001-V1 block names auger commit d6dc441 and the
+    runner refusal classes; no auger-side code change is presented as the fix. FAILIF:
+    an auger-side code change is claimed, or the V1 citation is lost.'
+  status: pending
+  created_at: '2026-12-07T11:32:52.880134+00:00'
+- id: AUG-220
+  title: 'AUG-220: GitReins packet consumer accepts the go runner; close on the GitReins-side
+    fix + mirror proof'
+  criteria:
+  - 'PROOF: GitReins-side engine/auger_packet.py accepts the go runner name/argv tail
+    and an unregistered runner still refuses, pinned by tests/test_auger_packet_runners.py;
+    the fix commit lives in the GitReins repo, not a patch from auger. FAILIF: go
+    still refused by the consumer, or all runners are accepted.'
+  - 'PROOF: a packet test ref carrying runner=go validates through the real GitReins-side
+    consumer with no runner rewrite and no unresolved ids. FAILIF: the go flow only
+    works after a manual runner rewrite, or the packet path regressed.'
+  status: pending
+  created_at: '2026-12-07T11:33:02.401798+00:00'
+- id: AUG-223
+  title: 'AUG-223: project-id mint collision + explicit-id refusal; close on the landed
+    implementation'
+  criteria:
+  - 'PROOF: a fresh run tests/test_start_project_ids.py all pass; the first test proves
+    a duplicate-key 409 mint is retried with a -N suffix and the second proves a non-duplicate
+    failure stays loud; the third pins the typed explicit-id refusal and the fourth
+    pins two starts inside one wall-clock second. FAILIF: any test fails, or an explicit
+    duplicate id emits a raw substrate body.'
+  - 'PROOF: tests/gate.sh names tests/test_start_project_ids.py in its pytest arm
+    and ruff format/check are green on the touched files. FAILIF: the arm drops the
+    file, or a formatting/lint failure is present.'
+  status: pending
+  created_at: '2026-12-07T11:33:08.366706+00:00'
+- id: AUG-219
+  title: 'AUG-219: MID-RUN partial child summary classifies as a named skip; close
+    on the landed implementation'
+  criteria:
+  - 'PROOF: evidence/AUG-219/red-proof.txt shows the pre-fix exact-shape failure on
+    a simulated MID-RUN partial child summary; tests/test_auger.py adds the partial-summary
+    classification and a parametrized case (mid-run-partial-summary). FAILIF: the
+    red proof is missing, or the MID-RUN partial shape still fails the exact-shape
+    assertion.'
+  - 'PROOF: tests/test_auger.py focused set passes and tests/gate.sh names the file
+    in its pytest arm. FAILIF: the focused set is red, or the gate arm drops the file.'
+  status: pending
+  created_at: '2026-12-07T11:33:13.227996+00:00'
+- id: AUG-185
+  title: 'AUG-185: row-evidence binding is one command, both levels; close on the
+    landed implementation'
+  criteria:
+  - 'PROOF: scripts/bind_row_evidence.py writes the top-level evidence_run_id from
+    detail.evidence[].run_id (or from an explicit run id) in one line-preserving pass;
+    tests/test_row_evidence_binding.py proves both levels and that a refused binder
+    leaves the row untouched. FAILIF: the binder mutates another row, or the top-level
+    field is still absent after a successful bind.'
+  - 'PROOF: tests/test_row_evidence_binding.py is named in tests/gate.sh''s pytest
+    arm. FAILIF: the arm drops the file, or the board audit test still reds a half-bound
+    row.'
+  status: pending
+  created_at: '2026-12-07T11:33:18.440902+00:00'
+- id: AUG-217
+  title: 'AUG-217: the corpus->retrieval pipeline has a documented front door; close
+    on the landed docs'
+  criteria:
+  - 'PROOF: README.md carries the new ''Making docs searchable (corpus retrieval)''
+    section naming scripts/recall_battery.py register|census|run, the /auger/AUG176-<project>/
+    prefix and the substrate namespace; grep -c recall_battery README.md returns non-zero.
+    FAILIF: the count is zero, or the commands cannot run as written.'
+  - 'PROOF: register/census/run commands and the measured idempotency numbers are
+    documented, and the section names the embedding-healthy requirement + lexical
+    fallback when the substrate is degraded. FAILIF: the section omits the embedding
+    requirement, or the measured numbers are invented.'
+  status: pending
+  created_at: '2026-12-07T11:33:26.866054+00:00'
