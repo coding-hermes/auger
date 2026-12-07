@@ -1,0 +1,62 @@
+....................sss.......F
+=================================== FAILURES ===================================
+________________ test_start_prints_the_ignored_project_id_hint _________________
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x754ae10ef440>
+
+    def test_start_prints_the_ignored_project_id_hint(monkeypatch):
+        """`start -p` names the flag it cannot honor instead of silently swallowing it."""
+        monkeypatch.setattr(
+            auger, "insert", lambda ns_, table, rows: {"table": table, "row": rows}
+        )
+        monkeypatch.setattr(auger, "select", lambda *args, **kwargs: [])
+        monkeypatch.setattr(auger, "remember", lambda *args, **kwargs: {})
+        ns = "auger-worker074-unit"  # never touched: insert and remember are stubbed
+    
+>       rc, out = run_cli(["-n", ns, "-p", "P-IGNORED", "start", "--id", "P-NAMED"])
+                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/test_auger.py:361: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+tests/conftest.py:150: in run_cli
+    rc = auger.main(argv)
+         ^^^^^^^^^^^^^^^^
+auger.py:15850: in main
+    return a.fn(a)
+           ^^^^^^^
+auger.py:4890: in cmd_start
+    existing_id = select_or_empty(ns, "project", f"id=eq.{a.id}&limit=1")
+                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+auger.py:840: in select_or_empty
+    return _select_paged(ns, table, query, strict=False)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+auger.py:771: in _select_paged
+    st, body, _ = db(tbl(ns, table, _page_query(query, want, offset)))
+                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+auger.py:631: in db
+    f"{DB_URL}{path}", method, body, {"x-api-key": _token()}, timeout, retries
+                                                   ^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+    def _token() -> str:
+        t = os.environ.get("DUCKBRAIN_API_KEY")
+        if t:
+            return t.strip()
+        for p in TOKEN_PATHS:
+            try:
+                with open(p) as fh:
+                    v = fh.read().strip()
+                    if v:
+                        return v
+            except OSError:
+                continue
+>       raise SystemExit(
+            "no DuckBrain token: set DUCKBRAIN_API_KEY or ~/.duckbrain/foreman-status.token"
+        )
+E       SystemExit: no DuckBrain token: set DUCKBRAIN_API_KEY or ~/.duckbrain/foreman-status.token
+
+auger.py:562: SystemExit
+=========================== short test summary info ============================
+FAILED tests/test_auger.py::test_start_prints_the_ignored_project_id_hint - S...
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+1 failed, 27 passed, 3 skipped in 15.13s
