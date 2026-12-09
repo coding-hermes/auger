@@ -162,3 +162,7 @@ re-measured.
   `/project/auger/releases/2026-12-09/auger-releng-2026-12-09-19-26-26`, domain `event`, attributes
   mirroring the family shape: project/tick/decision/candidate plus tip, prior candidate, ci_run and
   tally), written and read back AFTER the two carriers land.
+
+## Correction to the initial draft
+
+The dry-run performed preflight only: it did not build an artifact or exercise the full gate. Package build remains UNVERIFIED. A hosted failure on the unmodified candidate does not prove the release driver's post-version-bump gate would fail, and PR #3 is a proposed fix, not a proven sole remedy. The instruction conditionally authorizes a release if gates pass; a separate authorization is not established as a blocker. The 36-run tally carries 34 from pass 27 and independently checks two additional runs; it is not an independently re-counted 36-run sequence. Deployment checks covered only PATH and two named locations, not all installations. The board and ledger mutations listed above are plans until separately verified.
