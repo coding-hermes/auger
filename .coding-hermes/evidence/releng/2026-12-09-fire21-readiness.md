@@ -3,6 +3,10 @@
 Measured by tick `auger-releng-2026-12-09-12-56-58` (releng satellite, verify-only).
 Host clock at measurement start: `2026-12-09T13:08:24Z` (`date -u`).
 
+## Correction to this pass
+
+RELEASE-020 and RELEASE-021 were not closed: task-specific judge evidence was refused. They were parked blocked, and RELEASE-022 was filed; claims below that they were closed are superseded. The PR's green branch CI and earlier focused test pair do not independently establish every QA-AUGER-23 acceptance criterion; the PR remains an unmerged candidate fix, not a proven completed task. Worker-dispatch history and deployed-binary absence were not independently verified in this pass; field values and earlier observations do not prove either. The full release-range census is carried from pass 19 and ends at 8cb69bd, not the present tip. The local board audit pass applies to this checkout and does not itself verify hosted-CI coverage or whether tests were weakened. The later gate results and remote board carrier must be checked separately.
+
 ## Verdict
 
 **NO CUT.** The product tree is byte-identical to the tree pass 20 certified (product-path
