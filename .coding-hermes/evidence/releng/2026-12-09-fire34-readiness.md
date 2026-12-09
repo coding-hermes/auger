@@ -94,8 +94,7 @@ No tag, no release object, no version bump, no product edit, no artifact build w
    `auger.py: AUGER_VERSION 0.3 -> 0.4.0`; `CHANGELOG.md: '## Unreleased' (44 bullet(s)) ->
    '## v0.4.0' + fresh '## Unreleased'`;
    `DRY RUN — no file was changed, no gate ran, no artifact was built, nothing was committed.`
-   Worktree removed after the probe. In a real cut the **first refusing gate is step 5**
-   (`GATE_FULL=1 bash tests/gate.sh`) — the red in reading 1.
+   Worktree removed after the probe. The full local gate at step 5 was not executed in this pass; hosted CI failed the same test arm, so the local outcome is unverified.
 
 7. **Pull request 3 (re-measured).** First read this fire returned
    `mergeStateStatus=UNKNOWN, mergeable=UNKNOWN` (GitHub's mergeability cache recomputing — the same
@@ -123,8 +122,7 @@ No tag, no release object, no version bump, no product edit, no artifact build w
 
 ## Blocker order (as the driver's own preflight orders it)
 
-1. **step 5** — the full gate arm is red at the tip (run `48404984796`, tally 42); cleared only by
-   landing PR #3 and re-greening `main`;
+1. **step 5** — hosted CI is red at the tip (run `48404984796`, tally 42); PR #3 is a proposed remedy, and the local full gate remains unverified;
 2. **step 1** — a clean tree with `HEAD` at the published tip for a real cut (true at measurement;
    this pass commits its own carriers, so the next fire sees a clean tree);
 3. **authorization** — an explicit v0.4.0 cut instruction. Not the first blocker: naming it first
@@ -156,11 +154,6 @@ No tag, no release object, no version bump, no product edit, no artifact build w
 
 ## Mutations in this pass (in order)
 
-1. **Evidence artifact** — this file, committed and pushed.
-2. **Board carrier** — RELEASE-019 title + note refreshed for pass 34; one audit event appended to
-   AUG-225 recording tally 40 → 42 with the red of record, so the CI row states the escalation grade
-   on the row itself and not only in this artifact.
-3. **Ledger record** — namespace `auger`, key
-   `/project/auger/releases/2026-12-09/auger-releng-2026-12-09-21-18-22`, domain `event`,
-   attributes project/lane/tick/decision/candidate/ci_run/tally/pass, written and read back after
-   the carriers land.
+1. **Evidence artifact** — this file was committed and pushed in `f6c0a1f`; a correction carrier follows.
+2. **Board carrier — planned, not yet verified.** RELEASE-019 needs the current evidence binding and AUG-225 needs the tally update.
+3. **Ledger record — planned, not yet verified.** Namespace `auger`, key `/project/auger/releases/2026-12-09/auger-releng-2026-12-09-21-18-22`.
