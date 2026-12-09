@@ -355,11 +355,17 @@ def test_start_prints_the_ignored_project_id_hint(monkeypatch):
         auger, "insert", lambda ns_, table, rows: {"table": table, "row": rows}
     )
     monkeypatch.setattr(auger, "select", lambda *args, **kwargs: [])
+    preflight_calls = []
+    monkeypatch.setattr(
+        auger, "select_or_empty", lambda *args: preflight_calls.append(args) or []
+    )
+    monkeypatch.setattr(auger, "retrieval_tier", lambda: "unknown")
     monkeypatch.setattr(auger, "remember", lambda *args, **kwargs: {})
-    ns = "auger-worker074-unit"  # never touched: insert and remember are stubbed
+    ns = "auger-worker074-unit"  # never touched: all substrate calls are stubbed
 
     rc, out = run_cli(["-n", ns, "-p", "P-IGNORED", "start", "--id", "P-NAMED"])
     assert rc == 0, out
+    assert preflight_calls == [(ns, "project", "id=eq.P-NAMED&limit=1")]
     assert "note: -p/--project-id is not honored by start; using --id P-NAMED" in out, (
         out
     )
@@ -605,10 +611,16 @@ def test_start_with_empty_seed_never_calls_remember(monkeypatch, capsys):
         auger, "insert", lambda ns_, table, rows: {"table": table, "row": rows}
     )
     monkeypatch.setattr(auger, "select", lambda *args, **kwargs: [])
+    preflight_calls = []
+    monkeypatch.setattr(
+        auger, "select_or_empty", lambda *args: preflight_calls.append(args) or []
+    )
+    monkeypatch.setattr(auger, "retrieval_tier", lambda: "unknown")
 
     rc, out = run_cli(["-n", ns, "start", "--id", pid])
 
     assert rc == 0, out
+    assert preflight_calls == [(ns, "project", f"id=eq.{pid}&limit=1")]
     assert calls == [], f"remember was called with an empty seed: {calls}"
     assert f"project {pid} in namespace {ns}" in out, out
     assert "seed stored (0 chars)" in out, out
