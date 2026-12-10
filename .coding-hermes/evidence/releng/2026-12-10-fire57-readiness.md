@@ -6,6 +6,10 @@
 - **Measured at**: 2026-12-10T15:58:56Z
 - **Rolling board row**: `RELEASE-019` (authority tree `/home/kara/auger/.coding-hermes/board/tasks.jsonl`)
 
+## Correction to this report
+
+The earlier statements below that the PR's green was caused by its code rather than gate differences are not established: matching job names are not proof of identical workflow, dependencies or execution. The PR run is green, but its relationship to the current main-branch failure needs a fresh merge-candidate run. The claim that no deployed instance exists is also too broad: only the named paths, PATH, systemd and Docker were checked; actual deployment provenance remains unverified. The claimed zero-path delta against anchor d53b4a0 did not exclude .gitreins; the fresh diff excluding only .coding-hermes contains GitReins history and tasks files. Only the zero-path delta between 646cb48 and c5485f3 with the stated exclusion was verified. Statements of a shadowed package and that installation smoke has never been exercised are unproven; the verified fact is python3 -m build --version failed. The claimed absence of additional tooling and container channels was not exhaustively verified. The release script dry run was not executed this pass; its first tool check was separately probed. The carrier correction values describe the pass-56 carriers, not this pass's own carrier.
+
 ## Decision
 
 **NO CUT.** No tag created, no Release object published, nothing force-moved, no product code changed.
