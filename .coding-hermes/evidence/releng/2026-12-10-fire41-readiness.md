@@ -180,12 +180,21 @@ tree-bound measurement by identity.
     plus `gate prerequisite preflight: PASS` and the AUG-081/130/189/191 arms PASS; guard log
     `.gitreins/logs/guard-20261210T021106.594209Z.log`; end to end about **4.7 minutes**.
 
+    A second board-JSONL carrier in the same pass (**`e7bba87`**, event `917` + the metadata rebind)
+    measured the same class again, wider: `tests (full) PASS wall=874.6s` (guard log
+    `guard-20261210T022924.938045Z.log`, ~14.5 min end to end, load ~6). Markdown-only carriers in
+    the same pass measured `tests (full)` at 56.4 s (`guard-20261210T020451.072925Z.log`) and 59.4 s
+    (`guard-20261210T021424.362558Z.log`). So the arm is **staged-set dependent and load-sensitive**:
+    a markdown staged set takes the doc fast path in about a minute, while a `.coding-hermes/` JSONL
+    staged set runs the whole gate for **4–15 minutes** — the full measured spread, 246.0 s to
+    874.6 s on identical board-only content.
+
     So the mechanism named on RELEASE-023 is a **duration** class, not a hang: a board-JSONL staged
-    set runs the full tests arm, which alone costs 246.0 s — longer than a 180 s caller budget, which
-    is exactly how pass 40 lost its carrier and why pass 38 bypassed. The gate is green; the carrier
-    path needs a caller timeout above ~5 min or a bookkeeping fast path. Event `917` records this
-    refinement and supersedes event `916`'s "hang class" wording; gate reading 9's final sentence is
-    corrected by it.
+    set runs the full tests arm, which alone costs 246.0–874.6 s — longer than a 180 s caller budget,
+    which is exactly how pass 40 lost its carrier and why pass 38 bypassed. The gate is green; the
+    carrier path needs a caller timeout above ~15 min or a bookkeeping fast path. Event `917` records
+    this refinement and supersedes event `916`'s "hang class" wording; gate reading 9's final sentence
+    is corrected by it.
 
 ## Blocker order (as the driver's own preflight orders it)
 
