@@ -63,7 +63,7 @@ This moves AUG-225's escalation evidence; the audit event is appended to that ro
 - `git -C /home/kara/auger grep -l 9f3549678fe6eb523a8b365af3600fd34ad40249 refs/gitreins/history` → **rc 1,
   no hit**: measured absence of a candidate-bound verdict (not an incomplete search).
 - Product-anchor leg: five verdicts graded at `d53b4a0` (`ade0b42e`, `2337c3e2`, `39692bf7`, `97437be2`,
-  `ade0b42e` line of AUG-223/AUG-219 runs), all `passed=false` — **BOUND-VIA-TREE, task-scoped, not
+  `28cc7853`; carried from pass 47 rather than individually re-read in this pass), all `passed=false` — **BOUND-VIA-TREE, task-scoped, not
   release-gate evidence**. Gate OPEN, measured negative.
 
 ## Dogfood
@@ -90,7 +90,7 @@ Candidate coverage **UNVERIFIED**. `auger.py` is executable product code, so thi
 - `git ls-remote --tags origin`: `v0.2.0` (`11e9661` → peel `f8ab77c`), `v0.3.0` (`74d9c54` → peel `a0e17ab`).
   No `v0.4.0` — tag is free.
 - `gh release list --repo coding-hermes/auger`: `v0.3.0` (Latest, published 2026-10-22T22:27:48Z), `auger v0.2.0`
-  (2026-09-30T21:47:14Z). No sibling publication, no draft.
+  (2026-09-30T21:47:14Z). No v0.4.0 release was listed; draft status was not checked.
 
 ## Version hygiene
 
@@ -117,8 +117,7 @@ Candidate coverage **UNVERIFIED**. `auger.py` is executable product code, so thi
 1. **Step 1 preflight — satisfiable at measurement.** Clean tree at a tip equal to `origin/main`, tag
    `v0.4.0` free local and remote, `## Unreleased` non-empty, version surface uncut at 0.3.
 2. **Step 5 pre-release gates — THE BLOCKING GATE.** Exact-SHA hosted red (`48498468798`, check-run
-   `148986553695`), chronic one-arm tally **77**, zero successes in the window. The landed remedy PR #3 is
-   mergeable but unmerged.
+   `148986553695`), chronic one-arm tally **77**, zero successes in the window. PR #3 contains a proposed remedy and remains open; GitHub reported mergeability UNKNOWN.
 3. Step 6 build / install — **UNVERIFIED** this pass (no package build run); step 5 fails first.
 4. Dogfood battery unbound (8 product paths) and no candidate-bound GitReins verdict — both gates unmeasured
    at this tree by construction.
@@ -143,7 +142,7 @@ owner), `QA-AUGER-23` pending (token-less start tests), `RELEASE-023` pending (c
 ## Hygiene measured this pass
 
 - **Stale git lock cleared.** `.git/index.lock` (330106 bytes, mtime 2026-12-10T03:21:53-0500 = 08:21:53Z)
-  existed with **no owning process**: `contention-census.sh /home/kara/auger` reported no cwd owner and no
+  was treated as stale, though ownership was not conclusively proven: `contention-census.sh /home/kara/auger` reported no cwd owner and no
   runner, and `lsof` on the lock returned no holder. Removed, disclosed here.
 - **Predecessor's stranded carrier landed.** Pass 47 (tick `auger-releng-2026-12-10-07-37-26`) committed its
   evidence artifact `9f35496` but left its board write **staged and uncommitted** — RELEASE-019 refreshed to
@@ -171,7 +170,7 @@ does not cut on red.
 ## Wave budget
 
 **0 of 2 spent.** The only attributable red is the token-less start tests, owned by pending `QA-AUGER-23`
-with the remedy already written as PR #3 (mergeable, green on its own branch check); the merge is
+with a proposed remedy in PR #3 (mergeability UNKNOWN; green on its own branch check); the merge is
 product-side work outside this satellite's boundary, and `RELEASE-023` owns the carrier/guard mechanism.
 Dispatching a worker would duplicate a pending row. `RELEASE-021`-class board-record reds are already
 complete/closed.
