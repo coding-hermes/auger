@@ -167,6 +167,26 @@ tree-bound measurement by identity.
     0.3 wheel and sdist in scratch with installation unverified; that claim is carried as written,
     not re-measured.
 
+11. **Correction — the carrier guard is duration-bound, not wedged (added 02:12Z).** This pass's own
+    board carrier (**`b7c610e`**, events `912`–`916` plus the `RELEASE-019` rewrite) ran the
+    pre-commit guard to a **verdict**, unaided, with no bypass:
+
+    ```
+    overall: PASS (DEGRADED — skipped checks)
+    [PASS] secrets  passed=true  wall=0.3s
+    [PASS] tests (full)  passed=true  exit_code=0  wall=246.0s
+    ```
+
+    plus `gate prerequisite preflight: PASS` and the AUG-081/130/189/191 arms PASS; guard log
+    `.gitreins/logs/guard-20261210T021106.594209Z.log`; end to end about **4.7 minutes**.
+
+    So the mechanism named on RELEASE-023 is a **duration** class, not a hang: a board-JSONL staged
+    set runs the full tests arm, which alone costs 246.0 s — longer than a 180 s caller budget, which
+    is exactly how pass 40 lost its carrier and why pass 38 bypassed. The gate is green; the carrier
+    path needs a caller timeout above ~5 min or a bookkeeping fast path. Event `917` records this
+    refinement and supersedes event `916`'s "hang class" wording; gate reading 9's final sentence is
+    corrected by it.
+
 ## Blocker order (as the driver's own preflight orders it)
 
 1. **step 5 (gates)** — hosted CI is red at the tip (run `48450664063`, tally 59); PR #3 is the
@@ -210,10 +230,12 @@ mechanism; this pass appends the measurement instead of duplicating the row.
 ## Mutations in this pass (in order)
 
 1. **Evidence artifact** — this file, committed and pushed on its own commit (pathspec named).
-2. **Board carrier** — `RELEASE-019` title/note refreshed for pass 41 with `detail.metadata`
-   rewritten to pass-41 values; AUG-225 audit event for tally 57 → 59; RELEASE-023 audit event for
-   the pass-40 lost carrier; RELEASE-019 `ci_result` re-asserted RED. Pass 40's stranded staged row
-   and events `912`/`913` ride in the same carrier, disclosed.
+2. **Board carrier** — **landed as `b7c610e`**: `RELEASE-019` title/note refreshed for pass 41 with
+   `detail.metadata` rewritten to pass-41 values; AUG-225 audit event `915` (tally 57 → 59);
+   RELEASE-023 audit event `916` (pass-40 lost carrier); event `914` emitted by the board writer;
+   `RELEASE-019` `ci_result` re-asserted RED. Pass 40's stranded staged row and events `912`/`913`
+   ride in the same carrier, disclosed. Follow-up carrier (this one): event `917` correcting the
+   mechanism wording to duration-bound, plus the `detail.metadata` rebind to this artifact's digest.
 3. **Ledger record** — planned: namespace `auger`, key
    `/project/auger/releases/2026-12-10/auger-releng-2026-12-10-01-58-24`, domain `event`, plus a
    delivery key after delivery.
