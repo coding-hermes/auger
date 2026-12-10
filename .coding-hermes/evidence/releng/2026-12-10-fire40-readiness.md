@@ -1,7 +1,7 @@
 # auger releng readiness — pass 40 (tick auger-releng-2026-12-10-01-32-27)
 
 Measured by tick `auger-releng-2026-12-10-01-32-27` (releng satellite, verify-only).
-Measurement window: `2026-12-10T01:33:00Z` → `2026-12-10T01:45:00Z` (`date -u`).
+Measurement window: approximately `2026-12-10T01:33:00Z` → `2026-12-10T01:40:00Z` (UTC). The originally published end time of 01:45 was prospective, not a measurement; corrected here.
 
 ## Verdict
 
@@ -17,16 +17,13 @@ census (tree identity carries it), carries every SHA-bound measurement by tree i
 re-measures the moving quantities: exact-tip CI, the chronic-arm tally, the release surface, the
 pull-request state, the GitReins store, board state, and deployed-binary staleness.
 
-Measured classes that moved since pass 39: the tally (55 → 57), the board's maximum numeric event
-id (908 → 911), the pull-request age (17.9 h → 18.4 h). No new product commit, no new tag, no new
-release object, no GitReins store change, no new dogfood battery, no change in the nonterminal
-census.
+Measured changes since pass 39 include the tally (55 → 57), the board's maximum numeric event
+id (908 → 911), and the pull-request age. No new product commit, tag or release object was found;
+the GitReins verdict count was unchanged. Dogfood inventory was carried, not re-enumerated.
 
-One structural defect is repaired by this pass: **RELEASE-019's structured `detail.metadata` was
+One structural defect was observed: **RELEASE-019's structured `detail.metadata` was
 stale at pass 35** while its title and note advanced through pass 39 (title says pass 39, metadata
-still names candidate `4dee8a0`, tally 45, run `48410260917`). The rolling row's structured binding
-is rewritten here to pass-40 values in the same carrier as the note, so a machine reader no longer
-inherits a 45-run-old reading.
+still names candidate `4dee8a0`, tally 45, run `48410260917`). A board repair is planned, not yet verified.
 
 ## Bindings
 
@@ -150,12 +147,9 @@ inherits a 45-run-old reading.
    (`jq -r '.status' | sort | uniq -c` over `tasks.jsonl`): **29 pending, 2 blocked, 1 review**,
    314 complete, 4 done — unchanged from passes 38/39. Max numeric event id at read time: **911**.
 
-10. **Deployed-binary staleness — NONE DEPLOYED (re-measured).**
-    `env -i PATH=/usr/local/bin:/usr/bin:/bin /bin/sh -c 'command -v auger'` → exit 127;
-    `/usr/local/bin/auger` absent. The only `auger` on this host is the repository's own venv
-    entry point `/home/kara/auger/.venv/bin/auger`, which resolves only when the repo venv is on
-    `PATH` — that is a build tree, not a deployment. Broader deployment elsewhere is unknown, not
-    proven absent.
+10. **Deployed-binary staleness — UNVERIFIED.** A clean system PATH did not resolve `auger`
+    (exit 127), and `/usr/local/bin/auger` was absent. This limited probe does not establish
+    whether an installation or running deployment exists elsewhere, nor its freshness.
 
 ## Blocker order (as the driver's own preflight orders it)
 
