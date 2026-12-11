@@ -473,9 +473,11 @@ GET /health                                                     # the substrate'
   with `results` ranked by score, highest first, and each row carrying `key`, `kind`
   (`decision` | `seed` | `memory`), `decision_id`, `score`, `domain`, `content`, `snippet`,
   `timestamp`. `tier` is `semantic` (the embedding leg answered), `lexical` (the substrate's
-  keyword-only fallback answered, and its scores are NOT bounded by 1.0), or `unknown` (the
-  substrate's `/health` did not report `embedding.healthy`, so which ranker answered is
-  unattributable).
+  keyword-only fallback answered because its embedding provider is unhealthy, and its scores are
+  NOT bounded by 1.0), `disabled` (the same keyword-only fallback, because the substrate is
+  configured to embed nothing — `DUCKBRAIN_EMBEDDING_PROVIDER=none`; `embedding_healthy` is true
+  there and does not mean anything is embedded), or `unknown` (the substrate's `/health` did not
+  report `embedding.healthy`, so which ranker answered is unattributable).
 - A store that **cannot be asked** answers `502` with the substrate's own error and NO `results`
   key (AUG-075): "unaskable" is never reported as "nothing similar". A store that genuinely
   holds nothing answers `200` with `count: 0`.

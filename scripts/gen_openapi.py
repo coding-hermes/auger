@@ -47,6 +47,17 @@ API_BASE_URL = auger.AUGER_API_BASE_URL
 #: `x-auger-cli-version` for traceability back to the code that generated it.
 CONTRACT_VERSION = "0.1.0"
 
+#: The retrieval-tier vocabulary, read from auger.py instead of retyped: a tier the served answer
+#: can carry but the contract's enum omits is a contract violation the consumer discovers at
+#: runtime (REVIEW-AUGER-010 added TIER_DISABLED for a substrate configured to embed nothing).
+#: Every use site copies this list (`list(TIER_ENUM)`), so the emitted YAML has no shared nodes.
+TIER_ENUM = [
+    auger.TIER_SEMANTIC,
+    auger.TIER_LEXICAL,
+    auger.TIER_DISABLED,
+    auger.TIER_UNKNOWN,
+]
+
 #: The namespace path parameter, shared by every /api/ns route.
 NS_PARAM = {
     "name": "namespace",
@@ -401,7 +412,7 @@ def build_spec() -> dict:
                 "Semantic search over the namespace's memory",
                 "The `recall` verb as data: ranked hits from the namespace's "
                 "embedded memory, each labelled with the retrieval tier the "
-                "substrate answered on (semantic vs lexical — the two scales "
+                "substrate answered on (semantic vs lexical/disabled — the two scales "
                 "are not comparable, so the tier travels with the scores). "
                 "Read-only for auger's rows; it queries the embedding/search "
                 "provider through the DuckBrain substrate and can incur "
@@ -526,11 +537,16 @@ def build_spec() -> dict:
             "properties": {
                 "tier": {
                     "type": "string",
-                    "enum": ["semantic", "lexical", "unknown"],
+                    "enum": list(TIER_ENUM),
                     "description": (
                         "Which ranker a scored read used: semantic (embedding "
-                        "index), lexical (keyword fallback), or unknown (the "
-                        "substrate's health read did not answer)."
+                        "index), lexical (keyword fallback — the embedding "
+                        "provider is unhealthy), disabled (keyword fallback — the "
+                        "substrate is configured to embed nothing, "
+                        "DUCKBRAIN_EMBEDDING_PROVIDER=none, so "
+                        "embedding_healthy=true does NOT mean the row was "
+                        "embedded), or unknown (the substrate's health read did "
+                        "not answer)."
                     ),
                 },
                 "embedding_healthy": {
@@ -673,7 +689,7 @@ def build_spec() -> dict:
                 "project": {"type": "string", "nullable": True},
                 "tier": {
                     "type": "string",
-                    "enum": ["semantic", "lexical", "unknown"],
+                    "enum": list(TIER_ENUM),
                 },
                 "count": {"type": "integer"},
                 "hits": {
@@ -737,7 +753,7 @@ def build_spec() -> dict:
                 "project": {"type": "string", "nullable": True},
                 "tier": {
                     "type": "string",
-                    "enum": ["semantic", "lexical", "unknown"],
+                    "enum": list(TIER_ENUM),
                 },
                 "embedding_healthy": {"type": "boolean", "nullable": True},
                 "count": {"type": "integer"},
@@ -764,7 +780,7 @@ def build_spec() -> dict:
                 "question": {"type": "string"},
                 "tier": {
                     "type": "string",
-                    "enum": ["semantic", "lexical", "unknown"],
+                    "enum": list(TIER_ENUM),
                 },
                 "hits": {
                     "type": "array",

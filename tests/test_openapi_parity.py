@@ -215,6 +215,40 @@ def test_bounds_are_the_code_bounds():
     assert check_limit["default"] == auger.EMBEDDINGS_DEFAULT_LIMIT
 
 
+def test_every_served_tier_is_in_the_contract_enum():
+    """The tier vocabulary the served answers can carry is the contract's enum (REVIEW-AUGER-010).
+
+    `embedding_status` gains a tier when the substrate grows a new way of not embedding; the
+    contract's `tier` enum is where a consumer reads the closed set, so a tier missing there is a
+    spec violation discovered at runtime. All four schemas that carry `tier` are checked.
+    """
+    import auger
+
+    doc = _load_committed()
+    served = sorted(
+        [
+            auger.TIER_SEMANTIC,
+            auger.TIER_LEXICAL,
+            auger.TIER_DISABLED,
+            auger.TIER_UNKNOWN,
+        ]
+    )
+    schemas = doc["components"]["schemas"]
+    carriers = [
+        name
+        for name, schema in schemas.items()
+        if "tier" in schema.get("properties", {})
+    ]
+    assert carriers, "no schema in the contract carries a `tier` field"
+    for name in carriers:
+        enum = schemas[name]["properties"]["tier"].get("enum")
+        assert enum is not None, f"{name}.tier has no closed enum"
+        assert sorted(enum) == served, (
+            f"{name}.tier enum {sorted(enum)} does not match the tiers auger serves {served} "
+            "— regenerate: `python3 scripts/gen_openapi.py --output docs/openapi.yaml`"
+        )
+
+
 def test_generator_carries_the_readonly_self_check():
     """The parity rule lives in the generator too: the script's own self-check
     must refuse a registry whose method set leaves the read set — the last

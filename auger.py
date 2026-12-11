@@ -1611,8 +1611,48 @@ def substrate_read_failure(ns: str, what: str, st: int, body) -> SubstrateError:
 TIER_SEMANTIC = "semantic"
 TIER_LEXICAL = "lexical"
 TIER_UNKNOWN = "unknown"
+#: REVIEW-AUGER-010. DuckBrain can be told to embed NOTHING — `DUCKBRAIN_EMBEDDING_PROVIDER=none` —
+#: and it says so with `embedding.healthy: true` and a provider entry whose id is the literal
+#: `"none"` ("embeddings disabled ... keyword search only"). `healthy` is the disabled provider
+#: reporting on itself, so a reader keyed on that flag alone called that substrate `semantic` and
+#: the write verbs printed `embedded` for rows that were never embedded. It is NOT the lexical tier
+#: either (that one's `embedding.healthy` is false, and its note says so): the cause is operator
+#: configuration, the answer is keyword/BM25 ranking, and both facts get their own word.
+TIER_DISABLED = "disabled"
 HEALTH_PATH = "/health"
 HEALTH_TIMEOUT = 10
+
+
+def _embedding_disabled(embedding: dict) -> bool:
+    """Is the substrate's embedding leg switched OFF by configuration (REVIEW-AUGER-010)?
+
+    The authoritative marker is the provider entry's id: DuckBrain registers a `none` provider when
+    `DUCKBRAIN_EMBEDDING_PROVIDER=none`, and `embedding.healthy` stays true because that provider is
+    itself fine. The id is matched case-insensitively on any provider entry, and the top-level
+    `provider` field is matched the same way for a substrate that names it there.
+
+    The note is a human sentence, so it is read only as a TOLERANT second signal — never on the word
+    "disabled" alone, which a runtime failure note ("provider disabled after 3 failures") could also
+    carry while the leg is genuinely down. Only the configuration disable is claimed here.
+    """
+    provider = embedding.get("provider")
+    if isinstance(provider, str) and provider.strip().lower() == "none":
+        return True
+    providers = embedding.get("providers")
+    if not isinstance(providers, list):
+        return False
+    for entry in providers:
+        if not isinstance(entry, dict):
+            continue
+        pid = entry.get("id")
+        if isinstance(pid, str) and pid.strip().lower() == "none":
+            return True
+        note = entry.get("note")
+        if isinstance(note, str):
+            flat = note.replace("_", " ").lower()
+            if "embeddings disabled" in flat or "embedding provider=none" in flat:
+                return True
+    return False
 
 
 def embedding_status(timeout: int = HEALTH_TIMEOUT) -> dict:
@@ -1623,7 +1663,9 @@ def embedding_status(timeout: int = HEALTH_TIMEOUT) -> dict:
     callers share one decision about which ranker is left.
 
     `embedding.healthy` is the substrate's own statement about its embedding providers, and it is
-    what decides whether the keyword-only fallback is the ranker left. The read is ADVISORY — a
+    what decides whether the keyword-only fallback is the ranker left — with ONE exception
+    (REVIEW-AUGER-010): a substrate configured to embed nothing reports `healthy: true` with a
+    `none` provider, and that is TIER_DISABLED, not TIER_SEMANTIC. The read is ADVISORY — a
     label on a result, never a precondition for one — so every way it can fail to answer (a
     transport error, `_req`'s st == 0; a status that is neither of /health's two answers; no token
     for `db`; a body without the field) reports TIER_UNKNOWN with `healthy` None, which is NOT the
@@ -1652,8 +1694,14 @@ def embedding_status(timeout: int = HEALTH_TIMEOUT) -> dict:
         return dict(unknown)
     healthy = embedding["healthy"]
     provider, model = embedding.get("provider"), embedding.get("model")
+    # The disabled provider is decided BEFORE `healthy`: it reports true about itself, and taking
+    # that flag at face value is the false claim this branch exists to stop (REVIEW-AUGER-010).
+    if _embedding_disabled(embedding):
+        tier = TIER_DISABLED
+    else:
+        tier = TIER_SEMANTIC if healthy else TIER_LEXICAL
     return {
-        "tier": TIER_SEMANTIC if healthy else TIER_LEXICAL,
+        "tier": tier,
         "healthy": healthy,
         "provider": provider if isinstance(provider, str) else None,
         "model": model if isinstance(model, str) else None,
@@ -1677,8 +1725,22 @@ def tier_note(tier: str) -> str:
             "keyword/BM25 ranker answered; these scores are NOT cosine similarity and are "
             "not bounded by 1.0)"
         )
+    if tier == TIER_DISABLED:
+        # REVIEW-AUGER-010: neither of the two claims above is true here — `healthy` is TRUE (the
+        # disabled provider is fine) and nothing is embedded, so the note names the configuration
+        # and the keyword ranker, and says nothing about a similarity it never computed.
+        return (
+            f"retrieval tier: {TIER_DISABLED} (the substrate's embedding provider is "
+            "disabled by configuration — DUCKBRAIN_EMBEDDING_PROVIDER=none; the keyword/BM25 "
+            "ranker answered, so these scores are NOT cosine similarity and are not bounded "
+            "by 1.0)"
+        )
     if tier == TIER_SEMANTIC:
-        return f"retrieval tier: {TIER_SEMANTIC} (embedding.healthy=true)"
+        return (
+            f"retrieval tier: {TIER_SEMANTIC} (embedding.healthy=true — the substrate's "
+            "embedding leg answered on a bounded similarity scale: cosine similarity, fused "
+            "with the keyword leg when the substrate has one, and NOT raw BM25)"
+        )
     return (
         f"retrieval tier: {TIER_UNKNOWN} (the substrate's /health did not report "
         "embedding.healthy — which ranker answered cannot be attributed)"
@@ -1695,9 +1757,17 @@ def embed_claim(tier: str) -> str:
     weaker state instead. TIER_UNKNOWN keeps the historical wording and marks it UNVERIFIED — a
     /health that could not be READ is not the substrate saying its provider is down, and the two
     are never conflated.
+
+    TIER_DISABLED (REVIEW-AUGER-010) is the same weaker state from a different cause: the substrate
+    is configured to embed nothing, so `healthy: true` must not buy an `embedded` claim either.
     """
     if tier == TIER_LEXICAL:
         return "keyword-searchable only (embedding.healthy=false)"
+    if tier == TIER_DISABLED:
+        return (
+            "keyword-searchable only (the substrate's embedding provider is disabled: "
+            "DUCKBRAIN_EMBEDDING_PROVIDER=none)"
+        )
     if tier == TIER_UNKNOWN:
         return (
             "embedded (unverified: substrate /health did not report embedding.healthy)"
@@ -6372,7 +6442,7 @@ def cmd_answer(a):
         f"{active_count} of {len(option_rows)} active, "
         f"{embed_claim(write_tier)}, scope {decision_scope(row)}{closed})"
     )
-    if write_tier == TIER_LEXICAL:
+    if write_tier in (TIER_LEXICAL, TIER_DISABLED):
         # AUG-SURGERY-2: a degraded write is LOUD, not an inline parenthetical. The row IS
         # stored and keyword-searchable — nothing was lost — but semantic recall will not
         # surface it until it is re-embedded, and nothing else on this surface says so. The
@@ -6381,13 +6451,23 @@ def cmd_answer(a):
         # substrate's embedding provider is healthy converts the row. This warning is the
         # write's ONLY durable statement of the degraded state — the decision row carries no
         # embedding column, which is exactly why it must be said here, loudly.
+        # REVIEW-AUGER-010: the same degraded state has two causes and each is named by its own
+        # evidence — `healthy=false` for a provider that is down, the disabled provider for a
+        # substrate configured to embed nothing (where `healthy` is true and would otherwise
+        # never reach this branch at all).
+        cause = (
+            "embedding.healthy=false at write time"
+            if write_tier == TIER_LEXICAL
+            else "the substrate's embedding provider is disabled "
+            "(DUCKBRAIN_EMBEDDING_PROVIDER=none)"
+        )
         print(
             f"{WARN_EMBEDDING_DEGRADED}: {did}'s evidence {row['evidence_key']} landed "
-            "keyword-searchable only (embedding.healthy=false at write time) — semantic "
+            f"keyword-searchable only ({cause}) — semantic "
             "recall will not surface this row until it is re-embedded. Re-run `answer --id "
             f"{did}` with the same arguments once the substrate's embedding provider is "
             "healthy, then verify with `recall` on the evidence text. The probe is "
-            "per-write: a recall in the same session may still report the semantic tier, "
+            "per-write: a recall in the same session may still report another tier, "
             "so the degraded state is visible only here."
         )
     # The local break, surfaced in the same grammar `propagate` reports its walk in (AUG-028): the

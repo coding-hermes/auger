@@ -3429,6 +3429,99 @@ def test_answer_keeps_the_embedded_claim_on_a_semantic_tier(decided: dict, monke
     assert "keyword-searchable only" not in line, line
 
 
+# ======================================================== REVIEW-AUGER-010: the disabled tier
+# The substrate can be told, by configuration, to embed NOTHING: `DUCKBRAIN_EMBEDDING_PROVIDER=none`
+# makes DuckBrain answer `embedding.healthy: true` with a provider entry whose id is the literal
+# `"none"` and a note saying so — keyword search only. `healthy` alone cannot tell that substrate
+# apart from one whose embedding leg is genuinely up, so the old reader labelled it `semantic` and
+# the write verbs claimed `embedded` for rows that were never embedded. The captured body below is
+# the live substrate's own answer (2026-12-10T14:11:23Z), verbatim.
+HEALTH_EMBEDDING_DISABLED = {
+    "embedding": {
+        "provider": "",
+        "model": "text-embedding-qwen3-embedding-0.6b",
+        "healthy": True,
+        "providers": [
+            {
+                "id": "none",
+                "healthy": True,
+                "note": "embeddings disabled (DUCKBRAIN_EMBEDDING_PROVIDER=none) - "
+                "keyword search only",
+            }
+        ],
+    }
+}
+
+
+def test_embedding_status_names_the_disabled_provider_tier_not_semantic(monkeypatch):
+    """REVIEW-AUGER-010: healthy=true with provider id "none" is NOT an embedded substrate.
+
+    `embedding.healthy` is true (the disabled provider is, itself, "healthy"), so a reader keyed on
+    that flag alone reports the semantic tier — and `embed_claim` prints `embedded` for a row the
+    substrate never embedded. The disabled provider is its OWN tier: nothing is embedded, the
+    keyword/BM25 ranker answers, and neither the tier note nor the write claim may say otherwise.
+    """
+    monkeypatch.setattr(
+        auger, "db", lambda path, *a, **kw: (200, HEALTH_EMBEDDING_DISABLED, {})
+    )
+
+    status = auger.embedding_status()
+    tier = status["tier"]
+    assert tier != auger.TIER_SEMANTIC, status
+    assert tier == auger.TIER_DISABLED, status
+
+    note = auger.tier_note(tier)
+    assert "semantic" not in note, note
+    assert "embedded" not in note, note
+    assert "embedding provider is disabled" in note, note
+
+    claim = auger.embed_claim(tier)
+    assert "embedded" not in claim, claim
+    assert "keyword-searchable only" in claim, claim
+
+
+def test_embedding_status_keeps_the_three_existing_tiers(monkeypatch):
+    """The control for the fix: no healthy-provider, unhealthy-provider or dead-probe answer moves.
+
+    A healthy provider is still the semantic tier (and its note names the bounded cosine scale); an
+    unhealthy provider is still lexical; a probe that does not answer is still unknown with
+    `healthy` None — never a claim about the substrate's embedding leg.
+    """
+    monkeypatch.setattr(
+        auger,
+        "db",
+        lambda path, *a, **kw: (
+            200,
+            {
+                "embedding": {
+                    "provider": "openrouter",
+                    "model": "qwen3-embedding-8b",
+                    "healthy": True,
+                }
+            },
+            {},
+        ),
+    )
+    status = auger.embedding_status()
+    assert status["tier"] == auger.TIER_SEMANTIC and status["healthy"] is True, status
+    assert status["provider"] == "openrouter", status
+    assert "cosine similarity" in auger.tier_note(status["tier"]), auger.tier_note(
+        status["tier"]
+    )
+
+    monkeypatch.setattr(
+        auger,
+        "db",
+        lambda path, *a, **kw: (200, {"embedding": {"healthy": False}}, {}),
+    )
+    status = auger.embedding_status()
+    assert status["tier"] == auger.TIER_LEXICAL and status["healthy"] is False, status
+
+    monkeypatch.setattr(auger, "db", lambda path, *a, **kw: (0, None, {}))
+    status = auger.embedding_status()
+    assert status["tier"] == auger.TIER_UNKNOWN and status["healthy"] is None, status
+
+
 # ============================================================= AUG-082: project-scoped recall
 # Two projects may deliberately share vocabulary while carrying different evidence. A selected
 # project must constrain the substrate's candidate set before semantic ranking/limiting; filtering
@@ -11803,11 +11896,15 @@ def test_live_embedding_search_route_finds_the_embedded_decisions(
     assert status == 200, body
     assert body["namespace"] == ns, body
     assert body["query"] == "single SQLite file", body
-    assert body["tier"] in (
+    # FOUR tiers: the disabled provider (REVIEW-AUGER-010) is its own answer on a live substrate
+    # booted with DUCKBRAIN_EMBEDDING_PROVIDER=none, which reports embedding.healthy true.
+    tiers = (
         auger.TIER_SEMANTIC,
         auger.TIER_LEXICAL,
+        auger.TIER_DISABLED,
         auger.TIER_UNKNOWN,
-    ), body
+    )
+    assert body["tier"] in tiers, body
     assert body["count"] >= 1, body
     assert len(body["results"]) == body["count"], body
     scores = [r["score"] for r in body["results"]]
@@ -11870,6 +11967,7 @@ def test_live_serve_verb_serves_the_route_end_to_end(decided):
             auger.TIER_SEMANTIC,
             auger.TIER_LEXICAL,
             auger.TIER_UNKNOWN,
+            auger.TIER_DISABLED,  # REVIEW-AUGER-010
         ), body
     finally:
         proc.terminate()
