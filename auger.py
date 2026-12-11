@@ -6461,12 +6461,24 @@ def cmd_answer(a):
             else "the substrate's embedding provider is disabled "
             "(DUCKBRAIN_EMBEDDING_PROVIDER=none)"
         )
+        if write_tier == TIER_DISABLED:
+            remedy = (
+                "Re-run `answer --id "
+                f"{did}` with the same arguments once the substrate's embedding provider "
+                "is ENABLED (DUCKBRAIN_EMBEDDING_PROVIDER set to a real provider — the "
+                "/health probe reports healthy=true even while disabled, so health is "
+                "not the gate here), then verify with `recall` on the evidence text."
+            )
+        else:
+            remedy = (
+                "Re-run `answer --id "
+                f"{did}` with the same arguments once the substrate's embedding provider is "
+                "healthy, then verify with `recall` on the evidence text."
+            )
         print(
             f"{WARN_EMBEDDING_DEGRADED}: {did}'s evidence {row['evidence_key']} landed "
             f"keyword-searchable only ({cause}) — semantic "
-            "recall will not surface this row until it is re-embedded. Re-run `answer --id "
-            f"{did}` with the same arguments once the substrate's embedding provider is "
-            "healthy, then verify with `recall` on the evidence text. The probe is "
+            f"recall will not surface this row until it is re-embedded. {remedy} The probe is "
             "per-write: a recall in the same session may still report another tier, "
             "so the degraded state is visible only here."
         )

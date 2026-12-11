@@ -12782,6 +12782,30 @@ def test_answer_degraded_embedding_write_is_loud(decided: dict, monkeypatch):
     assert "per-write" in warning, warning
 
 
+def test_answer_degraded_write_disabled_cause_remedy_gates_on_enable_not_health(
+    decided: dict, monkeypatch
+):
+    """Judge finding 22e1615c: the shared remedy's 'once ... healthy' is wrong advice here.
+
+    A DUCKBRAIN_EMBEDDING_PROVIDER=none substrate answers healthy=true forever, so a
+    reader told to "re-run once the provider is healthy" re-runs into the same keyword-only
+    write. The disabled cause must gate the remedy on ENABLING the provider, and must say
+    so explicitly, while the down-provider (lexical) cause keeps the health-conditioned
+    remedy.
+    """
+    ns = decided["ns"]
+    _use_health(monkeypatch, HEALTH_EMBEDDING_DISABLED)
+    rc, out = answer_cli(ns, "D-092", "4.09", "a lexically stored answer")
+    assert rc == 0, out
+    warning = next(
+        ln for ln in out.splitlines() if ln.startswith(auger.WARN_EMBEDDING_DEGRADED)
+    )
+    assert "DUCKBRAIN_EMBEDDING_PROVIDER=none" in warning, warning
+    assert "ENABLED" in warning, warning
+    assert "healthy=true even while disabled" in warning, warning
+    assert "provider is healthy" not in warning, warning
+
+
 def test_answer_semantic_embedding_write_is_quiet(decided: dict, monkeypatch):
     """AC4 control: a healthy write prints the claim and no degraded warning."""
     _use_health(monkeypatch, HEALTH_EMBEDDING_UP)
