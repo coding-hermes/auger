@@ -4229,7 +4229,7 @@ def resolve_answer_domain(raw: str) -> tuple[str, str]:
         raise SystemExit(
             f"refused: unknown domain {raw!r} — --domain takes one bare canonical grid "
             f"number, {allowed}, with nothing appended to it (no name, no '=', no '-'); "
-            f"nothing was stored. Accepted: --domain {example['num']} "
+            f"nothing was stored. Accepted: e.g. --domain {example['num']} "
             f"({example['num']} is the {example['name']} domain)"
         )
     return entry["num"], entry["name"]

@@ -11281,6 +11281,30 @@ def test_answer_refuses_an_unknown_domain_and_writes_nothing(
     assert not any("D-401" in str(it) for it in items), items
 
 
+def test_answer_domain_refusal_labels_fixed_value_as_example(tmp_path, monkeypatch):
+    monkeypatch.setenv(auger.DOMAIN_GRID_ENV, str(tmp_path))
+    monkeypatch.setattr(auger, "_project", lambda ns, pid: {"id": "P-1"})
+    for n in range(1, 45):
+        write_grid_file(str(tmp_path), f"4.{n:02d}-stub{n}", GRID_KV_HEADER)
+    rc, message, out = run_cli_exit(
+        [
+            "-n",
+            "test",
+            "answer",
+            "--id",
+            "D-402",
+            "--domain",
+            "delivery",
+            "--chosen",
+            "x",
+        ]
+    )
+    assert rc != 0
+    assert "delivery" in message
+    assert "nothing was stored" in message
+    assert "Accepted: e.g. --domain 4.05" in message
+
+
 def test_answer_refuses_a_malformed_domain_the_same_way(project, tmp_path, monkeypatch):
     """A value the grid could never carry (unpadded, out of range, non-numeric): refused."""
     ns = project["ns"]
