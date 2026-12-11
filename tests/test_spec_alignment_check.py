@@ -39,6 +39,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import stat
 import subprocess
 import sys
 import time
@@ -96,7 +97,17 @@ def gitreins_cross_repo_skip_reason(checkout: Path) -> str:
     that was quietly disabled.
     """
     module_path = checkout / GITREINS_MODULE
-    if not module_path.is_file():
+    try:
+        module_is_file = stat.S_ISREG(module_path.stat().st_mode)
+    except (FileNotFoundError, NotADirectoryError):
+        module_is_file = False
+    except OSError as exc:
+        return (
+            f"cross-repo proof: the GitReins checkout at {checkout} is present but "
+            f"{module_path} is UNREADABLE: {type(exc).__name__}: {exc}; the real-argv "
+            "leg skips instead of raising PermissionError while probing the checkout"
+        )
+    if not module_is_file:
         return (
             f"cross-repo proof: no GitReins checkout at {checkout} (set GITREINS_REPO); "
             f"{module_path} is ABSENT, so the real-argv leg runs only on a host that has both "
@@ -815,6 +826,31 @@ def test_the_cross_repo_leg_skips_on_an_unreadable_checkout(
     reason = str(raised.value)
     assert str(checkout) in reason, f"the leg's skip must name the path: {reason}"
     assert "UNREADABLE" in reason, f"the leg's skip must say unreadable: {reason}"
+
+
+def test_the_cross_repo_stat_failure_is_an_unreadable_skip(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """QA-AUGER-19: a stat denial is UNREADABLE, not ABSENT and never an ERROR."""
+    checkout = fake_checkout(tmp_path)
+    module_path = checkout / GITREINS_MODULE
+    monkeypatch.setattr(sys.modules[__name__], "GITREINS", checkout)
+    original_stat = Path.stat
+
+    def denied_stat(path, *args, **kwargs):
+        if path == module_path:
+            raise PermissionError(13, "Permission denied", str(path))
+        return original_stat(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", denied_stat)
+    with pytest.raises(pytest.skip.Exception) as raised:
+        test_gitreins_real_invocation_against_the_real_auger_binary(tmp_path)
+
+    reason = str(raised.value)
+    assert "UNREADABLE" in reason, reason
+    assert "ABSENT" not in reason, reason
+    assert str(checkout) in reason and str(module_path) in reason, reason
+    assert "PermissionError" in reason, reason
 
 
 @pytest.mark.skipif(

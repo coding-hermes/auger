@@ -44,6 +44,7 @@ from __future__ import annotations
 import importlib
 import json
 import os
+import stat
 import subprocess
 import sys
 from pathlib import Path
@@ -108,6 +109,32 @@ def _source_root() -> Path:
             "AUGER_CHD_SOURCE_ROOT", "/home/kara/specs/coding-hermes-director"
         )
     )
+
+
+def _source_root_skip_reason(
+    source_root: Path, status: str, error: OSError | None = None
+) -> str:
+    detail = f" ({type(error).__name__}: {error})" if error is not None else ""
+    availability = "not readable" if status == "UNREADABLE" else "not available"
+    return (
+        f"SOURCE ROOT {status}: canonical source root for {PROJECT} at "
+        f"{source_root} is {availability} on this host{detail}; the portable "
+        "digest leg (test_shipped_block_digests_match_manifest) covered corpus "
+        "integrity here"
+    )
+
+
+def _unavailable_source_root_reason(source_root: Path) -> str:
+    """Distinguish a denied root probe from a genuinely absent source tree."""
+    try:
+        mode = source_root.stat().st_mode
+    except (FileNotFoundError, NotADirectoryError):
+        return _source_root_skip_reason(source_root, "MISSING")
+    except OSError as exc:
+        return _source_root_skip_reason(source_root, "UNREADABLE", exc)
+    if not stat.S_ISDIR(mode):
+        return _source_root_skip_reason(source_root, "MISSING")
+    return ""
 
 
 def _script_env(extra: dict[str, str] | None = None, strip_substrate=False) -> dict:
@@ -279,11 +306,9 @@ def test_full_corpus_validates_and_checks():
 def test_reingest_is_byte_identical():
     """HOST: re-running the converter over the same sources reproduces the corpus."""
     source_root = _source_root()
-    if not source_root.is_dir():
-        pytest.skip(
-            f"canonical source tree not available on this host ({source_root}); "
-            "the committed corpus is still verified by its own digests"
-        )
+    reason = _unavailable_source_root_reason(source_root)
+    if reason:
+        pytest.skip(reason)
     config = ingest.PROJECTS[PROJECT].get("full_tree")
     if config is None:
         pytest.fail(
@@ -325,8 +350,9 @@ def test_reingest_is_byte_identical():
 def test_canonical_md_enumeration_matches_manifest():
     """HOST (AC1): zero unaccounted paths, proven by enumerating the source tree."""
     source_root = _source_root()
-    if not source_root.is_dir():
-        pytest.skip(f"canonical source tree not available on this host ({source_root})")
+    reason = _unavailable_source_root_reason(source_root)
+    if reason:
+        pytest.skip(reason)
     manifest = _coverage_manifest()
     accounted = {e["path"] for e in manifest["entries"]}
     canonical = {
@@ -342,6 +368,43 @@ def test_canonical_md_enumeration_matches_manifest():
         f"unaccounted paths: {sorted(canonical - accounted)[:5]}...; "
         f"phantom paths: {sorted(accounted - canonical)[:5]}..."
     )
+
+
+@pytest.mark.parametrize(
+    "host_test",
+    (test_reingest_is_byte_identical, test_canonical_md_enumeration_matches_manifest),
+)
+def test_unreadable_source_root_is_a_typed_skip(host_test, monkeypatch):
+    """QA-AUGER-19: a denied root probe skips; it never errors or claims absence."""
+    source_root = _source_root()
+    original_stat = Path.stat
+
+    def denied_stat(path, *args, **kwargs):
+        if path == source_root:
+            raise PermissionError(13, "Permission denied", str(path))
+        return original_stat(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", denied_stat)
+    with pytest.raises(pytest.skip.Exception) as raised:
+        host_test()
+
+    reason = str(raised.value)
+    assert "SOURCE ROOT UNREADABLE" in reason, reason
+    assert PROJECT in reason, reason
+    assert str(source_root) in reason, reason
+    assert "portable digest" in reason, reason
+    assert "SOURCE ROOT MISSING" not in reason, reason
+
+
+def test_missing_chd_source_root_has_a_distinct_skip(tmp_path, monkeypatch):
+    source_root = tmp_path / "missing-chd"
+    monkeypatch.setenv("AUGER_CHD_SOURCE_ROOT", str(source_root))
+    with pytest.raises(pytest.skip.Exception) as raised:
+        test_reingest_is_byte_identical()
+    reason = str(raised.value)
+    assert "SOURCE ROOT MISSING" in reason, reason
+    assert PROJECT in reason and str(source_root) in reason, reason
+    assert "portable digest" in reason and "UNREADABLE" not in reason, reason
 
 
 # ---------------------------------------------------------------- battery (AC3)

@@ -118,6 +118,32 @@ def _source_roots_override() -> dict[str, str]:
     return dict(part.split("=", 1) for part in override.split(",") if "=" in part)
 
 
+def _source_root_skip_reason(
+    project: str,
+    path: Path,
+    status: str,
+    error: OSError | None = None,
+    digest_test: str = "test_shipped_block_digests_match_manifest",
+) -> str:
+    """A named unavailable-root reason; containment failures never come through here."""
+    detail = f" ({type(error).__name__}: {error})" if error is not None else ""
+    availability = "not readable" if status == "UNREADABLE" else "not available"
+    return (
+        f"SOURCE ROOT {status}: source root for corpora/{project} at {path} is "
+        f"{availability} on this host{detail}; the portable digest leg "
+        f"({digest_test}) covered corpus integrity here"
+    )
+
+
+def _path_exists(path: Path) -> bool:
+    """Like Path.exists, but do not misclassify an OS-level denial as absence."""
+    try:
+        path.stat()
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    return True
+
+
 def _resolve_source_file(project: str, manifest: dict, document: dict) -> Path | None:
     """Resolve a document's source file on THIS host, or None when unavailable.
 
@@ -129,20 +155,28 @@ def _resolve_source_file(project: str, manifest: dict, document: dict) -> Path |
     """
     rel_from_root = Path(document["source_abs"]).relative_to(manifest["source_root"])
     override = _source_roots_override()
-    if project in override:
-        pinned = Path(override[project])
-        if not pinned.exists():
-            return None
-        return pinned / rel_from_root
-    as_recorded = Path(document["source_abs"])
-    if as_recorded.exists():
-        return as_recorded
-    declared_root = Path(manifest["source_root"])
-    if declared_root.exists():
-        return declared_root / rel_from_root
-    in_repo = REPO_ROOT / document["source"]
-    if in_repo.exists():
-        return in_repo
+    probe = Path(manifest["source_root"])
+    try:
+        if project in override:
+            pinned = Path(override[project])
+            probe = pinned
+            if not _path_exists(pinned):
+                pytest.skip(_source_root_skip_reason(project, pinned, "MISSING"))
+            return pinned / rel_from_root
+        as_recorded = Path(document["source_abs"])
+        probe = as_recorded
+        if _path_exists(as_recorded):
+            return as_recorded
+        declared_root = Path(manifest["source_root"])
+        probe = declared_root
+        if _path_exists(declared_root):
+            return declared_root / rel_from_root
+        in_repo = REPO_ROOT / document["source"]
+        probe = in_repo
+        if _path_exists(in_repo):
+            return in_repo
+    except OSError as exc:
+        pytest.skip(_source_root_skip_reason(project, probe, "UNREADABLE", exc))
     return None
 
 
@@ -342,19 +376,27 @@ def test_shipped_blocks_are_verbatim_and_manifests_reconcile(project):
     resolved = _resolve_source_file(project, manifest, manifest["documents"][0])
     if resolved is None:
         pytest.skip(
-            f"source root for corpora/{project} not available on this host "
-            f"(manifest declares {manifest['source_root']}); the portable digest "
-            "leg (test_shipped_block_digests_match_manifest) covered corpus "
-            "integrity here"
+            _source_root_skip_reason(project, Path(manifest["source_root"]), "MISSING")
         )
     recorded_revision = manifest.get("source_revision")
     live_revision = _live_source_revision(resolved)
     for document in manifest["documents"]:
         source = _resolve_source_file(project, manifest, document)
-        assert source is not None and source.exists(), f"source vanished: {source}"
-        normalized = " ".join(
-            source.read_text(encoding="utf-8", errors="replace").split()
-        )
+        try:
+            source_exists = source is not None and _path_exists(source)
+        except OSError as exc:
+            pytest.skip(
+                _source_root_skip_reason(
+                    project, source or Path(manifest["source_root"]), "UNREADABLE", exc
+                )
+            )
+        assert source is not None and source_exists, f"source vanished: {source}"
+        try:
+            normalized = " ".join(
+                source.read_text(encoding="utf-8", errors="replace").split()
+            )
+        except PermissionError as exc:
+            pytest.skip(_source_root_skip_reason(project, source, "UNREADABLE", exc))
         tree = _parse_with_comments(corpora / project / document["document"])
         blocks = tree.getroot().findall(f"{NS}section")
         assert len(blocks) == document["block_count"], document["source"]
@@ -379,6 +421,63 @@ def test_shipped_blocks_are_verbatim_and_manifests_reconcile(project):
                 assert body in normalized, (
                     f"{project}/{block.get('id')} is not a verbatim span of its source"
                 )
+
+
+@pytest.mark.parametrize("project", PROJECTS)
+def test_unreadable_manifest_source_root_is_a_typed_skip(
+    project, tmp_path, monkeypatch
+):
+    """QA-AUGER-19: denied root probes skip distinctly without a real mode-000 dir."""
+    source_root = tmp_path / f"{project}-denied"
+    monkeypatch.setenv("AUGER_SPEC_SOURCE_ROOTS", f"{project}={source_root}")
+    original_stat = Path.stat
+
+    def denied_stat(path, *args, **kwargs):
+        if path == source_root:
+            raise PermissionError(13, "Permission denied", str(path))
+        return original_stat(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", denied_stat)
+    with pytest.raises(pytest.skip.Exception) as raised:
+        test_shipped_blocks_are_verbatim_and_manifests_reconcile(project)
+
+    reason = str(raised.value)
+    assert "SOURCE ROOT UNREADABLE" in reason, reason
+    assert project in reason, reason
+    assert str(source_root) in reason, reason
+    assert "portable digest" in reason, reason
+    assert "SOURCE ROOT MISSING" not in reason, reason
+
+
+def test_missing_manifest_source_root_has_a_distinct_skip(tmp_path, monkeypatch):
+    """A missing root stays distinguishable from an unreadable root and from drift."""
+    project = PROJECTS[0]
+    source_root = tmp_path / "absent-root"
+    monkeypatch.setenv("AUGER_SPEC_SOURCE_ROOTS", f"{project}={source_root}")
+
+    with pytest.raises(pytest.skip.Exception) as raised:
+        test_shipped_blocks_are_verbatim_and_manifests_reconcile(project)
+
+    reason = str(raised.value)
+    assert "SOURCE ROOT MISSING" in reason, reason
+    assert project in reason and str(source_root) in reason, reason
+    assert "SOURCE ROOT UNREADABLE" not in reason, reason
+
+
+def test_verbatim_mismatch_at_readable_root_remains_a_failure(tmp_path, monkeypatch):
+    corpus, manifest = _convert_fixture(tmp_path)
+    project = PROJECTS[0]
+    source_root = Path(manifest["source_root"])
+    monkeypatch.setenv("AUGER_SPEC_SOURCE_ROOTS", f"{project}={source_root}")
+    monkeypatch.setattr(sys.modules[__name__], "_corpora_root", lambda: tmp_path)
+    monkeypatch.setattr(sys.modules[__name__], "_load_manifest", lambda *_: manifest)
+    monkeypatch.setattr(sys.modules[__name__], "_live_source_revision", lambda _: None)
+    corpus.rename(tmp_path / project)
+    for document in manifest["documents"]:
+        Path(document["source_abs"]).write_text("changed source", encoding="utf-8")
+
+    with pytest.raises(AssertionError, match="not a verbatim span"):
+        test_shipped_blocks_are_verbatim_and_manifests_reconcile(project)
 
 
 def test_manifest_blocks_carry_source_span_digests(tmp_path):
@@ -812,11 +911,20 @@ def test_canopy_shipped_blocks_are_verbatim_source_spans():
     manifest = json.loads((AUG177_CORPUS / "manifest.json").read_text(encoding="utf-8"))
     config = ingest.PROJECTS["hermes-canopy"]
     source_root = Path(config["source_root"])
-    if not source_root.exists():
+    digest_test = "test_canopy_shipped_manifest_reconciles_and_block_digests"
+    try:
+        root_exists = _path_exists(source_root)
+    except OSError as exc:
         pytest.skip(
-            f"source root {source_root} not available on this host; the portable "
-            "digest leg (test_canopy_shipped_manifest_reconciles_and_block_digests) "
-            "covered corpus integrity here"
+            _source_root_skip_reason(
+                "hermes-canopy", source_root, "UNREADABLE", exc, digest_test
+            )
+        )
+    if not root_exists:
+        pytest.skip(
+            _source_root_skip_reason(
+                "hermes-canopy", source_root, "MISSING", digest_test=digest_test
+            )
         )
     live_revision = None
     probe = subprocess.run(
@@ -846,6 +954,27 @@ def test_canopy_shipped_blocks_are_verbatim_source_spans():
                     f"{document['source']}/{block.get('id')} is not a verbatim "
                     "source span"
                 )
+
+
+def test_unreadable_canopy_source_root_is_a_typed_skip(tmp_path, monkeypatch):
+    source_root = tmp_path / "canopy-denied"
+    monkeypatch.setitem(
+        ingest.PROJECTS["hermes-canopy"], "source_root", str(source_root)
+    )
+    original_stat = Path.stat
+
+    def denied_stat(path, *args, **kwargs):
+        if path == source_root:
+            raise PermissionError(13, "Permission denied", str(path))
+        return original_stat(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", denied_stat)
+    with pytest.raises(pytest.skip.Exception) as raised:
+        test_canopy_shipped_blocks_are_verbatim_source_spans()
+    reason = str(raised.value)
+    assert "SOURCE ROOT UNREADABLE" in reason, reason
+    assert "hermes-canopy" in reason and str(source_root) in reason, reason
+    assert "portable digest" in reason, reason
 
 
 @pytest.mark.skipif(
