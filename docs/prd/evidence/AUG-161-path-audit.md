@@ -133,7 +133,10 @@ No product code (`auger.py`) changed: every broken site was a test-layer spawn.
 ## Paired counts (relative vs absolute PATH), before / after
 
 See `evidence/AUG-161/summary-paired.md` for the full per-file table and the transcripts
-under `evidence/AUG-161/prefix/` and `evidence/AUG-161/postfix/`.
+under `evidence/AUG-161/prefix/` and `evidence/AUG-161/postfix/`. (The two pre-fix
+`prefix/*.rel.log` transcripts were removed on 2026-12-13: they carried a since-revoked
+API key in a pytest env-dump that a blanket `.log` scan exemption had hidden. See
+`prefix/REMOVED-RAW-LOGS.md`; the paired counts survive in `prefix/summary-prefix.txt`.)
 
 ## Deliberately NOT changed
 
