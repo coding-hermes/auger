@@ -18,11 +18,16 @@ evidence dir, not a flaky network/tool dependency here).
 
 from __future__ import annotations
 
+import json
 import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import tomllib
+
+import pytest
+
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -145,6 +150,175 @@ class TestLintScopeMatchesTier1:
         assert proc.returncode == 0, (
             "ruff over ALL tracked python is red (gitreins tier1 lints exactly this scope):\n"
             f"{proc.stdout}\n{proc.stderr}"
+        )
+
+
+# Synthetic by construction: matches the sk-api-key shape so gitleaks must fire
+# on it, and all-zeros-plus-label means it can never authenticate anywhere.
+# Concatenated (same pattern as FAKE_KEY above) so the contiguous literal never
+# appears in this source file — the guard's gitleaks lane scans staged files.
+# It is the only secret-shaped literal this module writes to disk.
+SYNTHETIC_LOG_CANARY = "sk-" + "0000-synthetic-canary-not-a-real-key-0000"
+
+
+class TestLogFilesAreSecretScanned:
+    """Incident 2026-12-13: .gitleaks.toml carried a blanket ``.*\\.log`` path
+    exemption that turned secret scanning off for every tracked log, so a real,
+    since-revoked API key sat unnoticed in two AUG-161 evidence transcripts
+    (a pytest env-dump under DEEPSEEK_DUCKBRAIN_SYNC_API_KEY). These tests pin
+    the remediation: the exemption stays gone, the leaked transcripts stay
+    untracked, tracked logs carry no key-shaped literals, and the scanner
+    provably catches a secret-shaped literal in a ``.log`` file.
+    """
+
+    REMOVED_LOGS = (
+        "evidence/AUG-161/prefix/test_auger.rel.log",
+        "evidence/AUG-161/prefix/test_spec_alignment_check.rel.log",
+    )
+
+    @staticmethod
+    def _allowlist_paths() -> list[str]:
+        data = tomllib.loads(GITLEAKS_TOML.read_text(encoding="utf-8"))
+        return data.get("allowlist", {}).get("paths", [])
+
+    @staticmethod
+    def _gitleaks_binary() -> str | None:
+        found = shutil.which("gitleaks")
+        if found:
+            return found
+        pinned = Path("/home/kara/.local/bin/gitleaks")
+        return str(pinned) if pinned.exists() else None
+
+    @staticmethod
+    def _write_log_fixture(base: Path) -> None:
+        # The incident shape: a key inside an environment dump written to a
+        # .log file; run.txt is the non-log control for the same canary.
+        (base / "run.log").write_text(
+            f"env = {{'EXAMPLE_API_KEY': '{SYNTHETIC_LOG_CANARY}', 'HOME': '/x'}}\n",
+            encoding="utf-8",
+        )
+        (base / "run.txt").write_text(f"key {SYNTHETIC_LOG_CANARY}\n", encoding="utf-8")
+
+    @staticmethod
+    def _scan(base: Path, config: Path, gitleaks: str) -> tuple[int, list[str]]:
+        report = base / "report.json"
+        proc = subprocess.run(
+            [
+                gitleaks,
+                "detect",
+                "--no-git",
+                "--source",
+                str(base),
+                "--redact",
+                "-c",
+                str(config),
+                "--report-format",
+                "json",
+                "--report-path",
+                str(report),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=180,
+        )
+        files: list[str] = []
+        if report.exists():
+            files = sorted(
+                {f["File"] for f in json.loads(report.read_text(encoding="utf-8"))}
+            )
+        return proc.returncode, files
+
+    def test_no_broad_log_path_exemption(self):
+        # Any path pattern that exempts a GENERIC log path re-opens the hole
+        # this incident walked through. Specific-file exemptions stay legal.
+        for sentinel in ("incident/run.log", "logs/run.log"):
+            for pattern in self._allowlist_paths():
+                assert re.search(pattern, sentinel) is None, (
+                    f"allowlist path {pattern!r} exempts generic log {sentinel!r}"
+                )
+
+    def test_leaked_evidence_logs_are_untracked(self):
+        for rel in self.REMOVED_LOGS:
+            proc = subprocess.run(
+                ["git", "ls-files", "--error-unmatch", rel],
+                cwd=REPO_ROOT,
+                capture_output=True,
+                text=True,
+            )
+            assert proc.returncode != 0, (
+                f"{rel} is tracked again — the leak remediation was undone"
+            )
+
+    def test_tracked_log_files_carry_no_key_shaped_literals(self):
+        """Offline net verdict (custom rules minus the value allowlist) over
+        every tracked ``*.log`` file: the incident class must stay empty."""
+        data = tomllib.loads(GITLEAKS_TOML.read_text(encoding="utf-8"))
+        rules = [(r["id"], r["regex"]) for r in data.get("rules", [])]
+        allow = data.get("allowlist", {}).get("regexes", [])
+        proc = subprocess.run(
+            ["git", "ls-files", "*.log"],
+            cwd=REPO_ROOT,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        tracked_logs = proc.stdout.split()
+        assert tracked_logs, "no tracked .log files — incident scope misread"
+        offenders = []
+        for rel in tracked_logs:
+            text = (REPO_ROOT / rel).read_text(encoding="utf-8", errors="replace")
+            for rid, rx in rules:
+                for m in re.finditer(rx, text):
+                    if any(re.search(a, m.group(0)) for a in allow):
+                        continue
+                    offenders.append(f"{rel} [{rid}]")
+        assert not offenders, "key-shaped literals in tracked .log files: " + ", ".join(
+            offenders
+        )
+
+    def test_gitleaks_detects_synthetic_secret_in_log(self):
+        gitleaks = self._gitleaks_binary()
+        if gitleaks is None:
+            pytest.skip("gitleaks binary not found — live detection proof skipped")
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            self._write_log_fixture(base)
+            rc, files = self._scan(base, GITLEAKS_TOML, gitleaks)
+        assert rc == 1, (
+            f"gitleaks did not flag a synthetic key in a .log fixture (rc={rc})"
+        )
+        assert any(f.endswith("run.log") for f in files), (
+            f".log fixture not scanned: {files}"
+        )
+        assert any(f.endswith("run.txt") for f in files), (
+            f"non-log control fixture not scanned: {files}"
+        )
+
+    def test_pre_fix_exemption_really_did_miss_the_log(self):
+        """Red/green control for the incident: restoring the blanket
+        ``.*\\.log`` exemption must return the SAME fixture to blind on run.log
+        while run.txt still fires — proving the exemption, not the rule, was
+        the leak path."""
+        gitleaks = self._gitleaks_binary()
+        if gitleaks is None:
+            pytest.skip("gitleaks binary not found — live detection proof skipped")
+        text = GITLEAKS_TOML.read_text(encoding="utf-8")
+        assert "'''.*\\.log'''" not in text, "the broad exemption is back"
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            self._write_log_fixture(base)
+            cfg = base / "with-log-exemption.toml"
+            cfg.write_text(
+                text.replace("paths = [", "paths = [\n  '''.*\\.log''',", 1),
+                encoding="utf-8",
+            )
+            rc, files = self._scan(base, cfg, gitleaks)
+        assert [f for f in files if f.endswith("run.log")] == [], (
+            f"exemption control: run.log still flagged under the blanket "
+            f"exemption: {files}"
+        )
+        assert any(f.endswith("run.txt") for f in files), (
+            f"exemption control: non-log control not flagged at all: {files} (rc={rc})"
         )
 
 
